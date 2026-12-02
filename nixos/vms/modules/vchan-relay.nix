@@ -186,8 +186,8 @@ in
                     org.freedesktop.Notifications GetServerInformation >/dev/null && echo ok
                   ;;
                 ${lib.optionalString config.services.pipewire.enable ''
-                  # Read only: a pipewire that socket activation has not
-                  # started yet stays off (idle), else its tunnel sink to dom0
+                  # Read only: pipewire not running (idle; it starts with the
+                  # user manager), else its tunnel sink to dom0
                   # (vms/modules/wprs.nix)
                   audio)
                     if ! ${pkgs.systemd}/bin/systemctl --user is-active --quiet pipewire.service; then

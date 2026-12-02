@@ -1089,7 +1089,7 @@ fn audio(t: &mut Table, all: &[Domain], running: &[Domain]) {
             "idle" => t.row(
                 Stat::Skip,
                 &check,
-                "pipewire not started yet (nothing played)",
+                "pipewire not running",
             ),
             "no-sink" => t.row(
                 Stat::Fail,

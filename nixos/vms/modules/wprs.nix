@@ -75,12 +75,16 @@ in
     '';
   };
 
-  # An old copy of the unit in the home (chat, from before it was a system
-  # unit) shadowed this one, without the clipboard isolation (2026-10-16)
-  systemd.tmpfiles.rules = [
-    "r /home/user/.config/systemd/user/default.target.wants/wprsd.service"
-    "r /home/user/.config/systemd/user/wprsd.service"
-  ];
+  systemd = {
+    # An old copy of the unit in the home (chat, from before it was a system
+    # unit) shadowed this one, without the clipboard isolation (2026-10-16)
+    tmpfiles.rules = [
+      "r /home/user/.config/systemd/user/default.target.wants/wprsd.service"
+      "r /home/user/.config/systemd/user/wprsd.service"
+    ];
+    # PipeWire starts with the user manager (Sound below)
+    user.services.pipewire.wantedBy = lib.mkIf config.services.pipewire.enable [ "default.target" ];
+  };
 
   # The fonts foot.ini names (theme.nix), also in VMs without common-config
   # (steam: foot fell back to DejaVu Sans, not monospace)
@@ -91,7 +95,10 @@ in
   ];
 
   # Sound (2026-10-30, Xen: over nox-relay, vms/modules/vchan-relay.nix):
-  # apps talk to the VM's own pipewire (pulse or native, socket-activated).
+  # apps talk to the VM's own pipewire (pulse or native). It starts with
+  # the user manager (linger), not by socket activation: the first client
+  # (paplay after `countdown`, 2026-12-02) asked for the default sink before
+  # the tunnel to dom0 was up and failed with "No such entity".
   # A pulse-tunnel sink sends a buffered stream over the relay to dom0,
   # which only plays it (dom0/vm-audio.nix); with the registry field
   # `microphone` a tunnel source records from dom0 while `nox mic on` there
