@@ -1,5 +1,5 @@
 # Lab target (registry `labTarget`): kali tests this VM's apps over sys-firewall's
-# lab bridge vm-lab. dom0 hangs the vif on only while needed (`vm-lab attach
+# lab bridge vm-lab. dom0 hangs the vif on only while needed (`nox lab attach
 # <vm>`, MAC 00:00:00:00:03:<last octet as hex>); until then the interface
 # simply does not exist. Address 10.5.0.<last octet>/24, no gateway. Apps
 # must listen on 0.0.0.0 or this address; ports open globally in the VM's
@@ -23,7 +23,7 @@ in
       type = lib.types.bool;
       default = currentVm.labTarget or false;
       defaultText = lib.literalExpression "registry `labTarget`";
-      description = "Configure the lab interface (lab0) that dom0 attaches with `vm-lab attach`.";
+      description = "Configure the lab interface (lab0) that dom0 attaches with `nox lab attach`.";
     };
     ports = lib.mkOption {
       type = lib.types.listOf lib.types.port;

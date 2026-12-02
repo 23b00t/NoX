@@ -1,6 +1,6 @@
 # USB/IP client (v2.6, v2.8.3): every Xen target VM (vms/usb-links.nix) has
 # the link to sys-usb (interface hot-plugged by dom0's xen-links) and
-# `usbip-client`, which dom0's `vm-usb` calls over RPC to attach/detach the
+# `usbip-client`, which dom0's `nox usb` calls over RPC to attach/detach the
 # devices it assigns. VMs allowed to own a registry Bluetooth adapter get
 # bluez and take over sys-usb's pairings on attach.
 {
@@ -107,7 +107,7 @@ in
           usbipClient
         ];
 
-        # dom0's vm-usb (modules/xen-usb.nix), no SSH: first line
+        # dom0's `nox usb` (modules/xen-usb.nix), no SSH: first line
         # `<usbip-client command> [busid]`, then `exit <rc>`; for `bt-import`
         # the rest of the stream is sys-usb's tar
         services.nox-rpc.guest.handlers.usbip = ''

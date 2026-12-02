@@ -677,8 +677,8 @@ in
     "tap"
   ];
 
-  # `nox`: one command over the VM tools (list, run, …), vm-clip, nox-copy, dom0-update,
-  # update-all and vm-usb; the VM names feed its completion
+  # `nox`: one command over the VM tools (list, run, usb, …; the scripts vm-clip,
+  # dom0-update and update-all stay); the VM names feed its completion
   programs.nox = {
     enable = true;
     vms = map (vm: vm.name) (vmRegistry.vms ++ vmRegistry.imageDomains);

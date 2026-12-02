@@ -1,5 +1,5 @@
 # sys-usb (v2.6, v2.8.3): Xen HVM driver domain owning all USB controllers.
-# Every device lands here; dom0's `vm-usb` exports single devices to VMs via
+# Every device lands here; dom0's `nox usb` exports single devices to VMs via
 # USB/IP on the link bridge `vm-usbip` (usb-helper below), and the input
 # proxy reads input devices from here (vms/usb-links.nix, modules/xen-usb.nix).
 {
@@ -18,7 +18,7 @@ let
   };
   usbip = config.boot.kernelPackages.usbip;
 
-  # `usb-helper <command>`, called by dom0's vm-usb and input proxy over RPC
+  # `usb-helper <command>`, called by dom0's `nox usb` and input proxy over RPC
   # (as `user`, with sudo where root is needed). Arguments are checked
   # strictly; dom0 is the only caller.
   usbHelper = pkgs.writeShellScriptBin "usb-helper" ''
@@ -130,7 +130,7 @@ let
   '';
 
   # All USB input devices are readable by `user`; dom0's input proxy decides
-  # what it forwards (registry whitelist or `vm-usb allow-input`)
+  # what it forwards (registry whitelist or `nox usb allow-input`)
   inputProxyRules = ''
     SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="usb", GROUP="input-proxy", MODE="0640"
   '';
@@ -158,7 +158,7 @@ in
 
     udev.extraRules = inputProxyRules;
 
-    # dom0's vm-usb and input proxy (modules/xen-usb.nix), no SSH: first line
+    # dom0's `nox usb` and input proxy (modules/xen-usb.nix), no SSH: first line
     # `<usb-helper command> [arg]`, answer on stdout, then `exit <rc>`;
     # `input eventN` streams the raw events, `bt-export` the tar (no status)
     nox-rpc.guest.handlers.usb = ''
@@ -287,7 +287,7 @@ in
         '';
       };
       # usbipd: new connections only from VMs that currently have a device
-      # (set filled by dom0's vm-usb via usb-helper allow/deny)
+      # (set filled by dom0's `nox usb` via usb-helper allow/deny)
       tables.usbip = {
         family = "inet";
         content = ''
@@ -320,7 +320,7 @@ in
     # Disposable (registry): no home volume, only the data volume below
     volumes = [
       {
-        # Bluetooth pairings (vm-usb attach copies them to the target VM)
+        # Bluetooth pairings (`nox usb attach` copies them to the target VM)
         mountPoint = "/var/lib/bluetooth";
         image = "bluetooth.img";
         size = 64;

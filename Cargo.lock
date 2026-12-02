@@ -926,11 +926,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nox-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nox-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "nox-api",
  "serde",
  "serde_json",
 ]

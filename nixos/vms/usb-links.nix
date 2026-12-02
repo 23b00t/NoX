@@ -2,7 +2,7 @@
 # registry USB inventory. Used by sys-usb (vms/sys-usb), the target VMs
 # (vms/modules/usbip-client.nix) and dom0 (modules/xen-usb.nix, xen-links).
 #
-# - Every device lands in sys-usb. dom0's `vm-usb attach <device> <vm>` gives
+# - Every device lands in sys-usb. dom0's `nox usb attach <device> <vm>` gives
 #   it to a VM over USB/IP (bridge `vm-usbip` in sys-usb, 10.2.0.0/24);
 #   `defaultOwner` = automatic attach while that VM runs.
 # - Registry devices only go to their `allowedOwners`; unknown devices to any
@@ -72,19 +72,6 @@ rec {
       builtins.filter (d: d.bluetooth or false) devices
     )
   );
-
-  # For dom0's vm-usb, one line per registry device:
-  # "vendor:product name defaultOwner allowedOwner,..."
-  policy = lib.concatMapStrings (
-    d:
-    lib.concatStringsSep " " [
-      "${d.vendorId}:${d.productId}"
-      (lib.replaceStrings [ " " ] [ "_" ] d.name)
-      (d.defaultOwner or "-")
-      (lib.concatStringsSep "," (d.allowedOwners or [ "-" ]))
-    ]
-    + "\n"
-  ) devices;
 
   addressOf = name: "10.2.0.${toString (indexOf name)}";
   macOf = name: macs.usbip (indexOf name);

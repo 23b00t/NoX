@@ -1,106 +1,49 @@
 //! `nox list|start|stop|restart`: status table and
-//! start/stop/restart/reload of VMs and image domains (microvm@… /
+//! start/stop/restart of VMs and image domains (microvm@… /
 //! xen-image@…), filtered by state, store group and stale image; `--fresh`
 //! for disposable VMs. A started VM gets its tray apps and session windows
-//! again (vm-tray, vm-autostart). The domains come from the registry.
+//! again (vm-tray, vm-autostart). The domains come from the registry, the
+//! state from systemd (nox_api::vm). main.rs parses the arguments (clap)
+//! into a [`Sel`]; [`act_one`] is for callers inside nox (rollback, disp).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
+use nox_api::vm::{ImageState, VmAction, VmActionResult, VmActions, VmList, VmState, VmStatus};
+use nox_api::{Error, ErrorKind};
+
+use crate::out::{self, err, Outcome};
 use crate::registry::{self, Domain};
 use crate::sys;
 
 const STATE_DIR: &str = "/var/lib/microvms";
 
-const USAGE: &str = "Usage:
-  nox list [<vm>...] [--running] [--group <group>] [--stale]
-  nox <start|stop|restart> [<vm>...] [--running] [--group <group>] [--stale]
-  nox <start|restart> --fresh <vm>...
-
-  <vm>...          these VMs (default: all), narrowed by the filters
-  --group <group>  only VMs of this store group (registry storeGroup)
-  --stale          only running VMs whose store image differs from the
-                   current one (e.g. after a group update)
-  --fresh          disposable VMs only (registry disposable): stop, set all
-                   their volume images aside (<image>.pre-fresh, needs sudo),
-                   start with empty ones. Back: stop the VM, move the
-                   .pre-fresh files back, start it
-
-A VM that gets started or restarted gets its tray apps again (vm-tray)
-and its missing windows from the session start (vm-autostart).
-
-Examples:
-  nox list
-  nox list --running
-  nox start chat
-  nox restart --running
-  nox restart --stale
-  nox restart --group desktop";
-
-fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
-    ExitCode::from(1)
+/// Which VMs a command applies to: names narrowed by the filters; filters
+/// alone pick from all VMs
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct Sel {
+    pub names: Vec<String>,
+    /// Only running VMs
+    pub running: bool,
+    /// Only running VMs whose store image differs from the current one
+    pub stale: bool,
+    /// Only VMs of this store group (registry `storeGroup`)
+    pub group: Option<String>,
 }
 
-#[derive(Debug, Default, PartialEq)]
-struct Opts {
-    command: String,
-    names: Vec<String>,
-    running: bool,
-    stale: bool,
-    fresh: bool,
-    group: Option<String>,
-}
-
-enum Parsed {
-    Ok(Opts),
-    Usage,
-    Fail(String),
-}
-
-fn parse(args: &[String], domains: &[Domain]) -> Parsed {
-    let Some((command, rest)) = args.split_first() else {
-        return Parsed::Usage;
-    };
-    let mut o = Opts {
-        command: command.clone(),
-        ..Opts::default()
-    };
-    let mut it = rest.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--running" => o.running = true,
-            "--stale" => o.stale = true,
-            "--fresh" => o.fresh = true,
-            "--group" => match it.next() {
-                Some(g) => o.group = Some(g.clone()),
-                None => return Parsed::Usage,
-            },
-            "-h" | "--help" | "help" => return Parsed::Usage,
-            s if s.starts_with('-') => {
-                eprintln!("Unknown argument: {s}");
-                return Parsed::Usage;
-            }
-            s if domains.iter().any(|d| d.name == s) => o.names.push(s.to_string()),
-            s => return Parsed::Fail(format!("Unknown VM: {s}")),
-        }
-    }
-    Parsed::Ok(o)
-}
-
-/// ok | stale | - (not running, or the runner has no store image)
-fn image_state(vm: &str) -> &'static str {
+/// Whether a running VM boots the current store image
+fn image_state(vm: &str) -> ImageState {
     let dir = Path::new(STATE_DIR).join(vm);
     let booted = dir.join("booted");
     if !booted.exists() {
-        return "-";
+        return ImageState::None;
     }
     match store_image(&booted) {
-        None => "-",
-        Some(b) if Some(&b) == store_image(&dir.join("current")).as_ref() => "ok",
-        Some(_) => "stale",
+        None => ImageState::None,
+        Some(b) if Some(&b) == store_image(&dir.join("current")).as_ref() => ImageState::Ok,
+        Some(_) => ImageState::Stale,
     }
 }
 
@@ -146,15 +89,27 @@ fn running_vms() -> Vec<String> {
         .collect()
 }
 
-fn targets<'a>(o: &Opts, domains: &'a [Domain]) -> Vec<&'a Domain> {
+/// Every named VM must be in the registry (full names only)
+fn check_names(sel: &Sel, domains: &[Domain]) -> Result<(), Error> {
+    match sel
+        .names
+        .iter()
+        .find(|n| !domains.iter().any(|d| &d.name == *n))
+    {
+        Some(n) => Err(err(ErrorKind::NotFound, format!("Unknown VM: {n}"))),
+        None => Ok(()),
+    }
+}
+
+fn targets<'a>(sel: &Sel, domains: &'a [Domain]) -> Vec<&'a Domain> {
     let by_name = |n: &str| domains.iter().find(|d| d.name == n);
-    let candidates: Vec<&Domain> = if !o.names.is_empty() {
-        o.names
+    let candidates: Vec<&Domain> = if !sel.names.is_empty() {
+        sel.names
             .iter()
             .filter_map(|n| by_name(n))
-            .filter(|d| !o.running || sys::is_active(&d.service()))
+            .filter(|d| !sel.running || sys::is_active(&d.service()))
             .collect()
-    } else if o.running {
+    } else if sel.running {
         // A running unit the registry doesn't know is left out
         running_vms().iter().filter_map(|n| by_name(n)).collect()
     } else {
@@ -162,13 +117,15 @@ fn targets<'a>(o: &Opts, domains: &'a [Domain]) -> Vec<&'a Domain> {
     };
     candidates
         .into_iter()
-        .filter(|d| o.group.is_none() || d.store_group == o.group)
-        .filter(|d| !o.stale || image_state(&d.name) == "stale")
+        .filter(|d| sel.group.is_none() || d.store_group == sel.group)
+        .filter(|d| !sel.stale || image_state(&d.name) == ImageState::Stale)
         .collect()
 }
 
+type UnitStates = HashMap<String, (String, String, String)>;
+
 /// ActiveState, SubState, UnitFileState of the units, one systemctl call
-fn unit_states(units: &[String]) -> HashMap<String, (String, String, String)> {
+fn unit_states(units: &[String]) -> UnitStates {
     let mut args = vec![
         "show".to_string(),
         "-p".into(),
@@ -178,7 +135,7 @@ fn unit_states(units: &[String]) -> HashMap<String, (String, String, String)> {
     parse_show(&sys::output("systemctl", &args).unwrap_or_default())
 }
 
-fn parse_show(text: &str) -> HashMap<String, (String, String, String)> {
+fn parse_show(text: &str) -> UnitStates {
     let mut out = HashMap::new();
     for block in text.split("\n\n") {
         let mut f: HashMap<&str, &str> = HashMap::new();
@@ -227,15 +184,61 @@ pub fn rollback_label(vm: &str) -> Option<String> {
     })
 }
 
-fn status(targets: &[&Domain]) {
+/// One row of the table from systemd's fields (`states`: unit → active,
+/// sub, enabled); `image` and `rollback` come from the state dir
+fn status_row(
+    d: &Domain,
+    states: &UnitStates,
+    image: ImageState,
+    rollback: Option<String>,
+) -> VmStatus {
+    let empty = (String::new(), String::new(), String::new());
+    let (active, sub, enabled) = states.get(&d.service()).unwrap_or(&empty);
+    VmStatus {
+        name: d.name.clone(),
+        short: d.short.clone(),
+        unit: d.unit.clone(),
+        state: VmState::from_systemd(active),
+        active: active.clone(),
+        sub: sub.clone(),
+        enabled: enabled.clone(),
+        group: d.store_group.clone(),
+        image,
+        rollback,
+        disposable: d.disposable,
+        image_domain: d.image,
+    }
+}
+
+fn status(targets: &[&Domain]) -> VmList {
     let units: Vec<String> = targets.iter().map(|d| d.service()).collect();
     let states = unit_states(&units);
-    println!(
-        "{}",
-        row(["VM", "ACTIVE", "SUBSTATE", "ENABLED", "GROUP", "IMAGE", "ROLLBACK"])
-    );
-    println!(
-        "{}",
+    VmList {
+        vms: targets
+            .iter()
+            .map(|d| status_row(d, &states, image_state(&d.name), rollback_label(&d.name)))
+            .collect(),
+    }
+}
+
+/// The IMAGE column
+fn image_label(i: ImageState) -> &'static str {
+    match i {
+        ImageState::Ok => "ok",
+        ImageState::Stale => "stale",
+        ImageState::None => "-",
+    }
+}
+
+/// The text of `nox list`: the table, or the empty-selection line
+fn list_text(l: &VmList) -> Vec<String> {
+    if l.vms.is_empty() {
+        return vec!["No matching VMs found.".into()];
+    }
+    let mut lines = vec![
+        row([
+            "VM", "ACTIVE", "SUBSTATE", "ENABLED", "GROUP", "IMAGE", "ROLLBACK",
+        ]),
         row([
             "--------------",
             "----------",
@@ -243,49 +246,63 @@ fn status(targets: &[&Domain]) {
             "----------",
             "---------",
             "------",
-            "--------"
-        ])
-    );
-    for d in targets {
-        let empty = (String::new(), String::new(), String::new());
-        let (active, sub, enabled) = states.get(&d.service()).unwrap_or(&empty);
-        let rollback = rollback_label(&d.name);
-        println!(
-            "{}",
-            row([
-                &d.name,
-                if active.is_empty() {
-                    "not-found"
-                } else {
-                    active
-                },
-                or_dash(sub),
-                or_dash(enabled),
-                d.store_group.as_deref().unwrap_or("-"),
-                image_state(&d.name),
-                rollback.as_deref().unwrap_or("-"),
-            ])
-        );
+            "--------",
+        ]),
+    ];
+    for v in &l.vms {
+        lines.push(row([
+            &v.name,
+            if v.active.is_empty() {
+                "not-found"
+            } else {
+                &v.active
+            },
+            or_dash(&v.sub),
+            or_dash(&v.enabled),
+            v.group.as_deref().unwrap_or("-"),
+            image_label(v.image),
+            v.rollback.as_deref().unwrap_or("-"),
+        ]));
     }
+    lines
+}
+
+fn list_data(sel: &Sel) -> Result<VmList, Error> {
+    let domains = registry::domains().map_err(|e| err(ErrorKind::Failed, format!("{e:#}")))?;
+    check_names(sel, &domains)?;
+    Ok(status(&targets(sel, &domains)))
+}
+
+/// `nox list` (and `nox` = `list --running`)
+pub fn list(sel: &Sel) -> ExitCode {
+    out::finish("list", list_data(sel).into(), |l| {
+        for line in list_text(l) {
+            println!("{line}");
+        }
+    })
 }
 
 /// --fresh: stop each (disposable) target and set its volume images aside;
 /// the start then makes empty ones (the runner creates them)
-fn fresh_images(o: &Opts, targets: &[&Domain]) -> Result<(), ExitCode> {
-    if o.names.is_empty() {
-        eprintln!("--fresh needs VM names");
-        return Err(ExitCode::from(1));
+fn fresh_images(sel: &Sel, targets: &[&Domain]) -> Result<(), Error> {
+    if sel.names.is_empty() {
+        return Err(err(ErrorKind::Usage, "--fresh needs VM names"));
     }
     if let Some(d) = targets.iter().find(|d| !d.disposable) {
-        eprintln!("{} is not disposable (registry), --fresh refused", d.name);
-        return Err(ExitCode::from(1));
+        return Err(err(
+            ErrorKind::Denied,
+            format!("{} is not disposable (registry), --fresh refused", d.name),
+        ));
     }
     for d in targets {
         let unit = d.service();
-        println!("sudo systemctl stop {unit}");
+        out::say(&format!("sudo systemctl stop {unit}"));
         let rc = sys::run("sudo", ["systemctl", "stop", unit.as_str()]);
         if rc != 0 {
-            return Err(code(rc));
+            return Err(err(
+                ErrorKind::Failed,
+                format!("systemctl stop {unit} failed ({rc})"),
+            ));
         }
         // Image files are root's: sudo with password
         let dir = format!("{STATE_DIR}/{}", d.name);
@@ -300,14 +317,13 @@ fn fresh_images(o: &Opts, targets: &[&Domain]) -> Result<(), ExitCode> {
             ],
         );
         if rc != 0 {
-            return Err(code(rc));
+            return Err(err(
+                ErrorKind::Failed,
+                format!("setting the images of {} aside failed ({rc})", d.name),
+            ));
         }
     }
     Ok(())
-}
-
-fn code(rc: i32) -> ExitCode {
-    ExitCode::from(rc.clamp(1, 255) as u8)
 }
 
 /// A VM that was (re)started gets its tray apps (vm-tray) and its missing
@@ -331,105 +347,118 @@ pub fn session_back(vm: &str) -> i32 {
     0
 }
 
-fn act(action: &str, targets: &[&Domain]) -> ExitCode {
-    let mut rc = 0;
-    for d in targets {
-        let unit = d.service();
-        let was_active = sys::is_active(&unit);
-        println!("sudo systemctl {action} {unit}");
-        // sudo: NOPASSWD for start/stop/restart of microvm@ and xen-image@
-        if sys::run("sudo", ["systemctl", action, unit.as_str()]) != 0 {
-            rc = 1;
-            continue;
-        }
-        let started = action == "restart" || (action == "start" && !was_active);
-        if started {
-            let r = session_back(&d.name);
-            if r != 0 {
-                return code(r);
-            }
-        }
+fn verb(a: VmAction) -> &'static str {
+    match a {
+        VmAction::Start => "start",
+        VmAction::Stop => "stop",
+        VmAction::Restart => "restart",
     }
-    ExitCode::from(rc)
 }
 
-pub fn main(args: &[OsString]) -> ExitCode {
+fn result(vm: &str, message: Option<String>) -> VmActionResult {
+    VmActionResult {
+        vm: vm.into(),
+        ok: message.is_none(),
+        message,
+    }
+}
+
+/// One VM: the sudo systemctl call, then its tray apps and session windows
+/// for a (re)start. The flag: the session step failed, which ends a run
+/// over several VMs (a failed systemctl call does not)
+fn act_domain(action: VmAction, d: &Domain) -> (VmActionResult, bool) {
+    let unit = d.service();
+    let was_active = sys::is_active(&unit);
+    let v = verb(action);
+    out::say(&format!("sudo systemctl {v} {unit}"));
+    // sudo: NOPASSWD for start/stop/restart of microvm@ and xen-image@
+    if sys::run("sudo", ["systemctl", v, unit.as_str()]) != 0 {
+        return (
+            result(&d.name, Some(format!("systemctl {v} {unit} failed"))),
+            false,
+        );
+    }
+    let started = action == VmAction::Restart || (action == VmAction::Start && !was_active);
+    if started {
+        let r = session_back(&d.name);
+        if r != 0 {
+            let msg = format!("tray apps / session windows failed ({r})");
+            return (result(&d.name, Some(msg)), true);
+        }
+    }
+    (result(&d.name, None), false)
+}
+
+/// Start, stop or restart one VM (name or short alias) from inside nox
+/// (nox rollback, nox disp): the same steps as `nox start|stop|restart`,
+/// progress lines through `out::say`
+pub fn act_one(action: VmAction, vm: &str) -> VmActionResult {
     let domains = match registry::domains() {
         Ok(d) => d,
-        Err(e) => {
-            eprintln!("nox: {e:#}");
-            return ExitCode::from(1);
-        }
+        Err(e) => return result(vm, Some(format!("{e:#}"))),
     };
-    let args: Vec<String> = args
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    let o = match parse(&args, &domains) {
-        Parsed::Ok(o) => o,
-        Parsed::Usage => return usage(),
-        Parsed::Fail(msg) => {
-            eprintln!("{msg}");
-            return ExitCode::from(1);
-        }
+    match registry::find(&domains, vm) {
+        Some(d) => act_domain(action, d).0,
+        None => result(vm, Some(format!("Unknown VM: {vm}"))),
+    }
+}
+
+fn act_data(action: VmAction, sel: &Sel, fresh: bool) -> Outcome<VmActions> {
+    let domains = match registry::domains() {
+        Ok(d) => d,
+        Err(e) => return Outcome::fail(ErrorKind::Failed, format!("{e:#}")),
     };
-    let targets = targets(&o, &domains);
+    if let Err(e) = check_names(sel, &domains) {
+        return Outcome::from(Err(e));
+    }
+    let targets = targets(sel, &domains);
+    let mut actions = VmActions {
+        action,
+        fresh,
+        results: Vec::new(),
+    };
     if targets.is_empty() {
-        println!("No matching VMs found.");
-        return ExitCode::SUCCESS;
+        return Outcome::ok(actions);
     }
-    match o.command.as_str() {
-        "status" => {
-            status(&targets);
-            ExitCode::SUCCESS
+    if fresh {
+        if action == VmAction::Stop {
+            return Outcome::fail(ErrorKind::Usage, "--fresh only with start or restart");
         }
-        "start" | "restart" => {
-            if o.fresh {
-                if let Err(c) = fresh_images(&o, &targets) {
-                    return c;
-                }
-            }
-            act(&o.command, &targets)
-        }
-        "stop" | "reload" => {
-            if o.fresh {
-                eprintln!("--fresh only with start or restart");
-                return ExitCode::from(1);
-            }
-            act(&o.command, &targets)
-        }
-        c => {
-            eprintln!("Unsupported command: {c}");
-            usage()
+        if let Err(e) = fresh_images(sel, &targets) {
+            return Outcome::from(Err(e));
         }
     }
+    for d in &targets {
+        let (r, fatal) = act_domain(action, d);
+        actions.results.push(r);
+        if fatal {
+            break;
+        }
+    }
+    match failed_message(&actions.results, targets.len()) {
+        Some(msg) => Outcome::partial(actions, ErrorKind::Failed, msg),
+        None => Outcome::ok(actions),
+    }
+}
+
+/// "<n> of <m> failed" when a VM failed (`total`: the VMs asked for)
+fn failed_message(results: &[VmActionResult], total: usize) -> Option<String> {
+    let n = results.iter().filter(|r| !r.ok).count();
+    (n > 0).then(|| format!("{n} of {total} failed"))
+}
+
+/// `nox start|stop|restart [--fresh]` over the selected VMs
+pub fn act(action: VmAction, sel: &Sel, fresh: bool) -> ExitCode {
+    out::finish(verb(action), act_data(action, sel, fresh), |a| {
+        if a.results.is_empty() {
+            println!("No matching VMs found.");
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn p(args: &[&str]) -> Parsed {
-        let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        parse(&a, &registry::sample())
-    }
-
-    #[test]
-    fn arguments() {
-        let Parsed::Ok(o) = p(&["restart", "--group", "desktop", "chat", "--stale"]) else {
-            panic!()
-        };
-        assert_eq!(o.command, "restart");
-        assert_eq!(o.names, ["chat"]);
-        assert_eq!(o.group.as_deref(), Some("desktop"));
-        assert!(o.stale && !o.running && !o.fresh);
-        // full names only, like the script
-        assert!(matches!(p(&["start", "c"]), Parsed::Fail(m) if m == "Unknown VM: c"));
-        assert!(matches!(p(&[]), Parsed::Usage));
-        assert!(matches!(p(&["status", "--group"]), Parsed::Usage));
-        assert!(matches!(p(&["status", "--bogus"]), Parsed::Usage));
-        assert!(matches!(p(&["status", "help"]), Parsed::Usage));
-    }
 
     #[test]
     fn image_from_xl_cfg() {
@@ -444,27 +473,48 @@ mod tests {
     #[test]
     fn filters_without_systemd() {
         let doms = registry::sample();
-        let all = Opts {
-            command: "status".into(),
-            ..Opts::default()
-        };
-        assert_eq!(targets(&all, &doms).len(), 5);
-        let group = Opts {
+        assert_eq!(targets(&Sel::default(), &doms).len(), 5);
+        let group = Sel {
             group: Some("desktop".into()),
-            ..Opts::default()
+            ..Sel::default()
         };
         let t = targets(&group, &doms);
         assert_eq!(t.len(), 1);
         assert_eq!(t[0].name, "chat");
-        let named = Opts {
+        let named = Sel {
             names: vec!["disp".into(), "builder".into()],
-            ..Opts::default()
+            ..Sel::default()
         };
         let t: Vec<&str> = targets(&named, &doms)
             .iter()
             .map(|d| d.name.as_str())
             .collect();
         assert_eq!(t, ["disp", "builder"]);
+        // a name and a group that do not match
+        let none = Sel {
+            names: vec!["disp".into()],
+            group: Some("desktop".into()),
+            ..Sel::default()
+        };
+        assert!(targets(&none, &doms).is_empty());
+    }
+
+    #[test]
+    fn unknown_names() {
+        let doms = registry::sample();
+        let ok = Sel {
+            names: vec!["chat".into()],
+            ..Sel::default()
+        };
+        assert!(check_names(&ok, &doms).is_ok());
+        // full names only, like the script
+        let bad = Sel {
+            names: vec!["chat".into(), "c".into()],
+            ..Sel::default()
+        };
+        let e = check_names(&bad, &doms).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotFound);
+        assert_eq!(e.message, "Unknown VM: c");
     }
 
     #[test]
@@ -479,5 +529,131 @@ mod tests {
         );
         assert_eq!(s["xen-image@x.service"].2, "");
         assert_eq!(or_dash(&s["xen-image@x.service"].2), "-");
+    }
+
+    fn sample_list() -> VmList {
+        let doms = registry::sample();
+        let states = parse_show(
+            "Id=microvm@chat.service\nActiveState=active\nSubState=running\nUnitFileState=enabled\n\n\
+             Id=microvm@disp.service\nActiveState=inactive\nSubState=dead\nUnitFileState=\n",
+        );
+        VmList {
+            vms: vec![
+                status_row(&doms[0], &states, ImageState::Stale, Some("gen 12".into())),
+                status_row(&doms[2], &states, ImageState::None, None),
+                // a registry VM without a unit on this machine
+                status_row(&doms[1], &states, ImageState::None, None),
+            ],
+        }
+    }
+
+    #[test]
+    fn state_mapping_in_rows() {
+        let l = sample_list();
+        assert_eq!(l.vms[0].state, VmState::Running);
+        assert_eq!(l.vms[1].state, VmState::Stopped);
+        assert!(l.vms[1].disposable);
+        assert_eq!(l.vms[2].state, VmState::Unknown);
+        assert_eq!(l.vms[2].active, "");
+    }
+
+    #[test]
+    fn list_json_shape() {
+        let v = serde_json::to_value(sample_list()).unwrap();
+        let chat = &v["vms"][0];
+        assert_eq!(chat["name"], "chat");
+        assert_eq!(chat["short"], "c");
+        assert_eq!(chat["unit"], "microvm@chat");
+        assert_eq!(chat["state"], "running");
+        assert_eq!(chat["group"], "desktop");
+        assert_eq!(chat["image"], "stale");
+        assert_eq!(chat["rollback"], "gen 12");
+        assert_eq!(chat["imageDomain"], false);
+        assert_eq!(v["vms"][1]["rollback"], serde_json::Value::Null);
+        assert_eq!(v["vms"][2]["state"], "unknown");
+    }
+
+    #[test]
+    fn list_text_is_the_old_table() {
+        let t = list_text(&sample_list());
+        assert_eq!(
+            t[0],
+            "VM             ACTIVE     SUBSTATE     ENABLED    GROUP     IMAGE  ROLLBACK"
+        );
+        assert_eq!(
+            t[1],
+            "-------------- ---------- ------------ ---------- --------- ------ --------"
+        );
+        assert_eq!(
+            t[2],
+            "chat           active     running      enabled    desktop   stale  gen 12"
+        );
+        assert_eq!(
+            t[3],
+            "disp           inactive   dead         -          -         -      -"
+        );
+        assert_eq!(
+            t[4],
+            "builder        not-found  -            -          -         -      -"
+        );
+        assert_eq!(
+            list_text(&VmList::default()),
+            ["No matching VMs found.".to_string()]
+        );
+    }
+
+    #[test]
+    fn action_json_shape_and_failures() {
+        let results = vec![
+            result("chat", None),
+            result(
+                "irc",
+                Some("systemctl restart microvm@irc.service failed".into()),
+            ),
+        ];
+        assert_eq!(
+            failed_message(&results, 3).as_deref(),
+            Some("1 of 3 failed")
+        );
+        assert_eq!(failed_message(&results[..1], 1), None);
+        let v = serde_json::to_value(VmActions {
+            action: VmAction::Restart,
+            fresh: false,
+            results,
+        })
+        .unwrap();
+        assert_eq!(v["action"], "restart");
+        assert_eq!(v["fresh"], false);
+        assert_eq!(
+            v["results"][0],
+            serde_json::json!({"vm": "chat", "ok": true})
+        );
+        assert_eq!(v["results"][1]["ok"], false);
+        assert!(v["results"][1]["message"].is_string());
+    }
+
+    #[test]
+    fn verbs() {
+        assert_eq!(verb(VmAction::Start), "start");
+        assert_eq!(verb(VmAction::Stop), "stop");
+        assert_eq!(verb(VmAction::Restart), "restart");
+    }
+
+    #[test]
+    fn fresh_refusals() {
+        let doms = registry::sample();
+        let all: Vec<&Domain> = doms.iter().collect();
+        let e = fresh_images(&Sel::default(), &all).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Usage);
+        let named = Sel {
+            names: vec!["chat".into()],
+            ..Sel::default()
+        };
+        let e = fresh_images(&named, &[&doms[0]]).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Denied);
+        assert_eq!(
+            e.message,
+            "chat is not disposable (registry), --fresh refused"
+        );
     }
 }

@@ -9,11 +9,11 @@
 #   `ask`/`warn` = a question, `host.askCommand`) and pipes the bytes to the
 #   target; dom0's own calls (`nox-rpc --dom0 <service> <guest>`, e.g. `app`)
 #   go straight to the guest's `rpc-in` with the source `dom0`, or through
-#   the broker (`nox-rpc --broker`, `nox-copy`) when the policy should apply
+#   the broker (`nox-rpc --broker`, `nox copy`) when the policy should apply
 # - copy: `nox-pack` sends a manifest and a tar stream; the broker asks with
 #   the manifest and cuts off a stream larger than announced or than
 #   `host.copyLimit`; the target unpacks files and directories only into
-#   ~/Incoming/<source>, merging folders, never overwriting. `nox-copy` in dom0 copies dom0's
+#   ~/Incoming/<source>, merging folders, never overwriting. `nox copy` in dom0 copies dom0's
 #   files or, through the guest service `send`, a guest's files
 #
 # Needs services.nox-relay on both sides (relay.nix).
@@ -289,88 +289,6 @@ let
     esac
   '';
 
-  # Host: `nox copy` / `nox-copy`: from dom0 (its files) or, for a guest,
-  # out of that guest; through the broker's dom0 socket, so the policy
-  # applies (dom0's own request: no question unless `warn`)
-  noxCopy = pkgs.writeShellScriptBin "nox-copy" ''
-    set -euo pipefail
-    guests=(${lib.escapeShellArgs cfg.host.guests})
-    usage() {
-      cat >&2 <<EOF
-    usage: nox-copy [-m] [-n] [--max <bytes>] [<from-vm>] <to-vm> <path>...
-      without <from-vm>: dom0's files; with it (the first two arguments are
-      VMs): paths in <from-vm>, relative to its home
-      -m  move (remove the sources after the copy)
-      -n  only show what would be sent
-      --max <bytes>  allow more than the copy limit
-    EOF
-      exit 2
-    }
-    is_guest() { case " ''${guests[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
-    move=0
-    dry=0
-    opts=()
-    pos=()
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        -m) move=1 ;;
-        -n) dry=1 ;;
-        --max)
-          [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || usage
-          opts+=("max=$2")
-          shift
-          ;;
-        -h | --help) usage ;;
-        --) shift; pos+=("$@"); break ;;
-        -*) usage ;;
-        *) pos+=("$1") ;;
-      esac
-      shift
-    done
-    [ "''${#pos[@]}" -ge 2 ] || usage
-    from=""
-    if [ "''${#pos[@]}" -ge 3 ] && is_guest "''${pos[0]}" && is_guest "''${pos[1]}"; then
-      from="''${pos[0]}"
-      pos=("''${pos[@]:1}")
-    fi
-    to="''${pos[0]}"
-    paths=("''${pos[@]:1}")
-    is_guest "$to" || { echo "nox-copy: $to: no such VM" >&2; exit 2; }
-
-    request() { printf '%s\n' "$1"; shift; printf '%s\0' "$@"; }
-    # What would be sent; from a guest also checks its paths first, so its
-    # error ("outside the home", "not found") shows instead of a broken copy
-    if [ -z "$from" ]; then
-      summary="$(${noxPack}/bin/nox-pack -l "''${paths[@]}")"
-    else
-      summary="$(request list "''${paths[@]}" | ${exe "nox-rpc"} --dom0 send "$from" 2>&1)" || true
-      if [[ "$summary" != *" entries, "* ]]; then
-        echo "nox-copy: $from: ''${summary:-no answer}" >&2
-        exit 1
-      fi
-    fi
-    if [ "$dry" = 1 ]; then
-      echo "$summary -> $to (nothing sent)"
-      exit 0
-    fi
-    if [ -z "$from" ]; then
-      answer="$(${noxPack}/bin/nox-pack "''${paths[@]}" |
-        ${exe "nox-rpc"} --broker copy "$to" "''${opts[@]}")" || true
-    else
-      answer="$(request pack "''${paths[@]}" | ${exe "nox-rpc"} --dom0 send "$from" |
-        ${exe "nox-rpc"} --broker copy "$to" "as=$from" "''${opts[@]}")" || true
-    fi
-    echo "$answer"
-    [[ "$answer" == ok* ]] || exit 1
-    if [ "$move" = 1 ]; then
-      if [ -z "$from" ]; then
-        rm -rf -- "''${paths[@]}"
-      else
-        request remove "''${paths[@]}" | ${exe "nox-rpc"} --dom0 send "$from"
-      fi
-    fi
-  '';
-
   # Host: `ask`/`warn` question, args service source target ask|warn and,
   # for a copy, entries bytes names…; exit 0 = allow. A notification with
   # buttons (no typing: `warn` only words it more strongly); replace it with
@@ -520,7 +438,7 @@ in
       copyLimit = lib.mkOption {
         type = lib.types.ints.unsigned;
         default = 10000000000;
-        description = "Most bytes one copy may carry (dom0's `nox-copy --max` raises it per call).";
+        description = "Most bytes one copy may carry (dom0's `nox copy --max` raises it per call).";
       };
     };
   };
@@ -581,7 +499,6 @@ in
       environment.systemPackages = [
         cfg.package
         noxPack
-        noxCopy
       ];
 
       systemd.services.nox-rpcd = {

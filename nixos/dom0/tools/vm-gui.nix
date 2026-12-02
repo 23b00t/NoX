@@ -297,85 +297,10 @@ let
         ;;
     esac
   '';
-
-  # One-time copy from a NixOS VM into dom0 (Qubes `qvm-run --pass-io`
-  # model, e.g. the kali image from coding): dom0 asks, the VM's fixed
-  # service `pull` (vms/modules/vchan-relay.nix) sends a file from its
-  # ~/outbox, it lands in ~/Incoming/<vm>/ without exec bit and is never run.
-  # The VM's answer is untrusted: names checked, control characters dropped
-  pullCases = lib.concatMapStrings (
-    vm:
-    "  ${vm.name}${
-        lib.optionalString ((vm.short or null) != null && vm.short != vm.name) "|${vm.short}"
-      }) VM=${vm.name} ;;\n"
-  ) vmRegistry.vms;
-
-  vmPull = pkgs.writeShellScriptBin "vm-pull" ''
-    set -euo pipefail
-    if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-      echo "usage: vm-pull <vm|short> [<file in the VM's ~/outbox>]" >&2
-      echo "  without a file: list the VM's ~/outbox" >&2
-      exit 2
-    fi
-    case "$1" in
-    ${pullCases}
-      *) echo "vm-pull: unknown VM: $1" >&2; exit 2 ;;
-    esac
-    [ -S "/run/nox-relay/$VM-rpc-in.sock" ] || { echo "vm-pull: $VM is not running" >&2; exit 1; }
-    name_re='^[A-Za-z0-9_+-][A-Za-z0-9._+-]*$'
-
-    if [ $# -eq 1 ]; then
-      printf 'list\n' | timeout 20 nox-rpc --dom0 pull "$VM" | while IFS=$'\t' read -r n s; do
-        [[ "$n" =~ $name_re && "$s" =~ ^[0-9]+$ ]] || continue
-        printf '%s\t%s\n' "$(${pkgs.coreutils}/bin/numfmt --to=iec "$s")" "$n"
-      done
-      exit 0
-    fi
-
-    name="$2"
-    [[ "$name" =~ $name_re ]] || { echo "vm-pull: bad file name (only letters, digits, ._+-)" >&2; exit 2; }
-    dest="$HOME/Incoming/$VM"
-    out="$dest/$name"
-    part="$out.partial"
-    [ ! -e "$out" ] || { echo "vm-pull: $out exists" >&2; exit 1; }
-    mkdir -p "$dest"
-
-    exec 3< <(printf 'get %s\n' "$name" | nox-rpc --dom0 pull "$VM")
-    IFS= read -r hdr <&3 || { echo "vm-pull: no answer from $VM" >&2; exit 1; }
-    if ! [[ "$hdr" =~ ^ok\ ([0-9]+)$ ]]; then
-      echo "vm-pull: $VM: ''${hdr//[^[:print:]]/?}" >&2
-      exit 1
-    fi
-    size="''${BASH_REMATCH[1]}"
-    printf 'Copy %s (%s) from %s to %s? [y/N] ' "$name" \
-      "$(${pkgs.coreutils}/bin/numfmt --to=iec "$size")" "$VM" "$out"
-    read -r yn </dev/tty
-    case "$yn" in
-      [yYjJ]*) ;;
-      *) echo "aborted"; exit 1 ;;
-    esac
-    umask 022
-    rm -f "$part"
-    if ! ${pkgs.zstd}/bin/zstd -d -q -c <&3 \
-      | dd of="$part" bs=1M iflag=fullblock conv=sparse status=progress; then
-      rm -f "$part"
-      echo "vm-pull: transfer failed" >&2
-      exit 1
-    fi
-    got="$(stat -c %s "$part")"
-    if [ "$got" != "$size" ]; then
-      rm -f "$part"
-      echo "vm-pull: got $got bytes, $VM announced $size" >&2
-      exit 1
-    fi
-    mv -n "$part" "$out"
-    echo "$out"
-  '';
 in
 {
   environment.systemPackages = [
     vmGui
     vmClip
-    vmPull
   ];
 }

@@ -117,7 +117,7 @@ in
       ++ [ "dom0" ];
   };
 
-  # what nox backup runs besides nox-rpc, sudo, ssh and vm-usb
+  # what nox backup runs besides nox-rpc, sudo and ssh
   environment.systemPackages = [
     pkgs.zstd
     pkgs.gnutar

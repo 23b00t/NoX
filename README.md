@@ -428,11 +428,12 @@ in the role), so they should need no driver module.
 
 ## nox (CLI)
 
-One command for dom0. `doctor`, `backup`, `list`/`start`/`stop`/`restart` and
-`run`/`exec` are built in; the other subcommands run the script
-that does the work (from the system configuration, on PATH) and pass its
-output and exit code through. The built-in tools read their data from
-`/etc/nox/registry.json`, which Nix writes.
+One command for dom0 (crates/nox-cli). Every subcommand is built in, except
+`update`/`rebuild` (the scripts `dom0-update` and `update-all`: the builder
+trust chain) and `clip` (`vm-clip`, behind a desktop keybinding); `ssh` runs
+ssh. The built-in commands read their data from `/etc/nox/registry.json`,
+which Nix writes (`programs.nox.registry.<section>`, one section per tool
+module).
 
 | Command | Runs |
 |---|---|
@@ -440,26 +441,64 @@ output and exit code through. The built-in tools read their data from
 | `nox list\|ls [--running] [--stale] [--group g]` | built in (src/manage.rs): state of the VMs |
 | `nox start\|stop\|restart [vm…] [--running] [--stale] [--group g]` | built in (src/manage.rs); a (re)started VM gets its tray apps and session windows again |
 | `nox start\|restart --fresh <vm…>` | disposable VMs (registry `disposable`) with their volume images set aside (`*.pre-fresh`) |
-| `nox disp [--from <vm>] [cmd…]` | `vm-disp`: start the ad-hoc disposable `disp` (with `--from`: the VM's own disposable `disp-<vm>`, registry `hasDisposable`), open `cmd` (default foot) in it; a disposable that is down starts only if Xen has its boot memory free |
+| `nox disp [--from <vm>] [cmd…]` | built in: start the ad-hoc disposable `disp` (with `--from`: the VM's own disposable `disp-<vm>`, registry `hasDisposable`), open `cmd` (default foot) in it; a disposable that is down starts only if Xen has its boot memory free |
 | `nox backup [--level n] <target…>\|--all`, `restore [--from gen] <target…>\|--all`, `disks`, `list`, `prune --keep n [-n] [target…]`, `close` (whole disks, volumes mounted at `/tmp` excluded; `--all` = registry `backup` + dom0) | in nox (crates/nox-cli/src/backup.rs; external LUKS disk on `disp-backup`, which stays running with the disk open after a run and is reused by the next one until `nox backup close`; `nox backup help`) |
 | `nox run <vm> <program> [args]` | built in (src/run.rs): GUI over wprs; a stopped VM is started first |
 | `nox exec <vm> <cmd> [args]` | built in (src/run.rs): a terminal window in the VM runs the command and stays open; the builder: SSH in this terminal |
 | `nox ssh builder [ssh args]` | `ssh builder …` (only the builder has sshd; the other VMs: `nox exec`) |
+| `nox pull <vm> [file] [-y]` | built in (src/pull.rs): without a file the VM's `~/outbox`; with one, copies it once into dom0's `~/Incoming/<vm>/` (asks first unless `-y`; never executable, never overwrites) |
 | `nox clip copy\|paste` | `vm-clip copy\|paste`: text clipboard of the focused window's domain into a store in dom0, then into the focused one; registry `clipboard` (default allow; `ask`: copying out asks); dom0 itself is `ask`, pasting into dom0 and the pickers don't ask |
-| `nox copy [-m] [-n] [--max b] [<from-vm>] <to-vm> <paths…>` | `nox-copy …` (lands in `~/Incoming/<source>` in the target, merging into folders already there; never overwrites) |
-| `nox printers [--menu]` | `nox-printers`: IPP printers in the local network (sys-print scans what sys-net names); `--menu`: rofi, the chosen address to the clipboard |
+| `nox copy [-m] [-n] [--max b] [<from-vm>] <to-vm> <paths…>` | built in (src/copy.rs, through the nox-rpc broker: its policy applies; lands in `~/Incoming/<source>` in the target, merging into folders already there; never overwrites) |
+| `nox printers [--menu]` | built in (src/printers.rs): IPP printers in the local network (sys-print scans what sys-net names); `--menu`: rofi, the chosen address to the clipboard |
 | `nox update [--all] [--switch] [--machine m] [--branch b]` | `dom0-update --bump …` (`--all`: `update-all --bump …`): the builder updates the flake inputs, commits flake.lock signed with its bump key and pushes it, then builds (nothing new: builds anyway). Every run logs the builders' full output to `~/.local/state/nox/update-<builder>.log` (the sys builder: `update-builder.log`; the last 3 runs stay as `.log`, `.log.1`, `.log.2`); the terminal shows it filtered (with `--parallel` only error and warning lines, without the log lines of single derivations), and the builders' timing lines only with `nox.dev.buildTiming` (their journals keep them) |
 | `nox rebuild [--all] [--switch] [--machine m] [--branch b]` | `dom0-update …`: build the branch as it is; `--all`: `update-all` without `--bump` (then the Whonix domains and kali, no new inputs; not with `--iso`) |
 | `nox rebuild --iso <vm> [--branch b]` | `dom0-update --iso <vm> …` (installer ISO from the builder straight to the VM, see "Installer"; log `~/.local/state/nox/update-iso.log`) |
 | `nox mic on\|off\|status` | dom0's microphone for the VMs with the registry field `microphone` (nox-pulse-mic, dom0/vm-audio.nix): on until `off` or the next boot, `off` ends running recordings; waybar shows "VM" in red while on |
-| `nox usb list\|attach\|detach\|allow-input …` | `vm-usb …` |
-| `nox input to <vm> [--bt]`, `nox input back [vm]` | `input-to …`, `input-back …` |
-| `nox lab list\|attach\|detach [vm]` | `vm-lab status\|attach\|detach …`: a labTarget VM on sys-firewall's lab bridge while kali tests it |
+| `nox usb list\|attach\|detach\|allow-input …` | built in (src/usb.rs): the devices in sys-usb and their owners, attach one to a VM over USB/IP (registry `allowedOwners`), take it back, let an input device into dom0 until it is unplugged; the service `vm-usb-auto` (`nox usb auto`) keeps the assignments (defaultOwner, VM restarts, unplugging), state in `/run/vm-usb` |
+| `nox input to <vm> [--bt]`, `nox input back [vm]` | built in (src/usb.rs): keyboard and mouse (registry `host-allow` devices the VM may own; `--bt` also the Bluetooth adapter) to a VM in one step, and back |
+| `nox lab list\|attach\|detach [vm]` | built in (src/lab.rs): a labTarget VM on sys-firewall's lab bridge while kali tests it |
 | `nox doctor [-v\|-vv]` | built in (src/doctor.rs): smoke test of the running system (also WARNs when a relay still runs the config of an older generation, `nox restart <vm>`; starts nothing and only reads, except the clipboard round trip, which restores both clipboards); prints the result line and the failures with their details, `-v` every check, `-vv` every check with details |
 | `nox doctor --ack` | the kernel / `xl dmesg` errors the runs reported become known noise of this machine (no longer a failure; list in `~/.local/state/nox-doctor/errors-known`, delete a line to forget it) |
 | `nox doctor --mark` | marks the kernel / `xl dmesg` errors shown so far as seen: only this run moves the marker, every other run (`-v` too) shows the errors since the last `--mark` (first run: since boot) |
-| `nox rollback <vm> [--gen n\|mark \| --mark \| --unmark \| --reset]` | `vm-rollback …`: runner of an older system generation (or the VM's mark) as its `current`, VM restarted; holds over reboots until another system is activated (update, rebuild) or `--reset`. `--mark`: the VM's current runner as known good, one per VM, survives `nox gc`; `--unmark` drops it again (a rollback to the mark holds until `--reset`). `nox list` (ROLLBACK) and `nox doctor` (WARN) show rolled back VMs. Configuration only; data comes back with `nox backup restore` |
-| `nox gc [--keep n] [-n]` | `vm-gc …` (old system generations, then GC; default keeps 3) |
+| `nox rollback <vm> [--gen n\|mark \| --mark \| --unmark \| --reset]` | built in (src/rollback.rs): runner of an older system generation (or the VM's mark) as its `current`, VM restarted; holds over reboots until another system is activated (update, rebuild) or `--reset`. `--mark`: the VM's current runner as known good, one per VM, survives `nox gc`; `--unmark` drops it again (a rollback to the mark holds until `--reset`). `nox list` (ROLLBACK) and `nox doctor` (WARN) show rolled back VMs. Configuration only; data comes back with `nox backup restore` |
+| `nox gc [--keep n] [-n]` | built in (src/rollback.rs): old system generations, then GC; default keeps 3 |
+
+### Machine-readable output
+
+`nox --json <command>` writes one JSON object to stdout and nothing else
+(progress, questions and the output of the tools nox calls go to stderr).
+Its types are the crate `nox-api` (crates/nox-api), which a program can use
+to parse it:
+
+```json
+{"schema":1,"command":"usb attach","ok":false,"error":{"kind":"conflict","message":"chat is not running"}}
+```
+
+- `data`: the command's result (`nox_api::vm::VmList` for `list`, …); it can
+  be there next to an `error` (`nox restart a b`: what happened to each VM).
+- `error.kind` and the exit code (the same without `--json`):
+
+  | kind | exit | meaning |
+  |---|---|---|
+  | (none) | 0 | done |
+  | `failed` | 1 | the work failed (a step, a check, a transfer; `doctor`: a check failed) |
+  | `usage` | 2 | wrong arguments, or `--json` for a command without data |
+  | `not-found` | 3 | unknown VM, device, generation, file |
+  | `denied` | 4 | the policy forbids it (registry `allowedOwners`, not disposable, not a lab target) |
+  | `conflict` | 5 | wrong state (VM not running, device attached elsewhere, file exists) |
+  | `unavailable` | 6 | a domain or service does not answer (sys-usb, a VM's rpc, a relay) |
+  | `missing` | 127 | this machine lacks the feature or program (no lab bridge, no sys-print) |
+  | `cancelled` | 130 | the user said no |
+
+- A VM's `state` comes from its systemd unit only (`running`, `starting`,
+  `stopping`, `stopped`, `failed`, `unknown`): the unit runs exactly as long
+  as the Xen domain, and reading it needs no sudo.
+- With data: `list`, `start`/`stop`/`restart`, `pull`, `copy`, `printers`
+  (not `--menu`), `mic`, `usb`, `input`, `lab`, `doctor`, `rollback`, `gc`,
+  `backup list|disks|close|prune -n`. The others (`run`, `exec`, `disp`,
+  `ssh`, `clip`, `update`, `rebuild`, `xen`/`nix`/`root`, backup runs) refuse
+  `--json`; `pull <vm> <file>` needs `-y` with it.
+- `schema` goes up on an incompatible change; new fields are not one.
 
 Which commit runs: `nixos-version --configuration-revision` in dom0 prints the
 config's commit the system was built from (`mkSystems` sets

@@ -20,6 +20,10 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use nox_api::doctor::{Check, CheckStat, Doctor, DoctorAck};
+use nox_api::ErrorKind;
+
+use crate::out::{self, Outcome};
 use serde::Deserialize;
 
 const REGISTRY: &str = "/etc/nox/registry.json";
@@ -118,6 +122,16 @@ impl Stat {
             Stat::Skip => "SKIP",
         }
     }
+
+    /// The row in the JSON reply
+    fn api(self) -> CheckStat {
+        match self {
+            Stat::Pass => CheckStat::Pass,
+            Stat::Fail => CheckStat::Fail,
+            Stat::Warn => CheckStat::Warn,
+            Stat::Skip => CheckStat::Skip,
+        }
+    }
 }
 
 /// The table: one line per check, counted as it is printed. Level 0 (the
@@ -131,6 +145,10 @@ pub struct Table {
     pub warn: u32,
     pub skip: u32,
     pub verbose: u8,
+    /// `--json`: keep every row (whatever `verbose` says) instead of
+    /// printing it
+    pub collect: bool,
+    pub rows: Vec<Check>,
     header: bool,
 }
 
@@ -140,6 +158,17 @@ impl Table {
     }
     /// A row with more lines below it (e.g. every new kernel error)
     fn row_more(&mut self, stat: Stat, check: &str, detail: &str, more: &[String]) {
+        if self.collect {
+            self.rows.push(Check {
+                stat: stat.api(),
+                check: check.to_string(),
+                detail: detail.to_string(),
+                more: more.to_vec(),
+            });
+            take_trace();
+            self.count(stat);
+            return;
+        }
         let bad = matches!(stat, Stat::Fail | Stat::Warn);
         if bad || self.verbose >= 1 {
             if !self.header {
@@ -161,6 +190,10 @@ impl Table {
         }
         // the next row shows only its own commands
         take_trace();
+        self.count(stat);
+    }
+
+    fn count(&mut self, stat: Stat) {
         match stat {
             Stat::Pass => self.pass += 1,
             Stat::Fail => self.fail += 1,
@@ -433,31 +466,6 @@ fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// `[-v|-vv] [--ack] [--mark]` (`nox doctor --ack` comes here; nox parses
-/// with clap)
-pub fn main_args(args: &[String]) -> ExitCode {
-    let mut verbose = 0;
-    let mut ack = false;
-    let mut mark = false;
-    for a in args {
-        match a.as_str() {
-            "-v" => verbose += 1,
-            "-vv" => verbose += 2,
-            "--ack" => ack = true,
-            "--mark" => mark = true,
-            _ => {
-                eprintln!("usage: nox doctor [-v|-vv] [--ack|--mark]   (checks the running system, starts nothing)");
-                return ExitCode::from(2);
-            }
-        }
-    }
-    if ack {
-        acknowledge()
-    } else {
-        run_doctor(verbose, mark)
-    }
-}
-
 /// Error lines the runs reported and nobody acknowledged yet (normalized,
 /// one per line), and the ones acknowledged as known noise of this machine
 const PENDING: &str = "errors-pending";
@@ -528,17 +536,32 @@ fn remember_pending(dir: &std::path::Path, lines: &[String]) {
 }
 
 /// `nox doctor --ack`: the errors the runs reported become known noise of
-/// this machine (they no longer fail; `-vv` still lists them)
-fn acknowledge() -> ExitCode {
+/// this machine (they no longer fail; `-vv` still lists them). The data:
+/// the lines this call acknowledged
+pub fn ack() -> ExitCode {
+    out::finish("doctor", acknowledge(), |a| {
+        if a.known.is_empty() {
+            println!("nothing to acknowledge (no reported errors pending)");
+            return;
+        }
+        for p in &a.known {
+            println!("known from now on: {p}");
+        }
+        println!(
+            "(list: {}; delete a line to forget it)",
+            state_dir("nox-doctor").join(KNOWN).display()
+        );
+    })
+}
+
+fn acknowledge() -> Outcome<DoctorAck> {
     let dir = state_dir("nox-doctor");
     let pending = read_set(&dir.join(PENDING));
     if pending.is_empty() {
-        println!("nothing to acknowledge (no reported errors pending)");
-        return ExitCode::SUCCESS;
+        return Outcome::ok(DoctorAck::default());
     }
     let mut known = read_set(&dir.join(KNOWN));
     for p in &pending {
-        println!("known from now on: {p}");
         if !known.contains(p) {
             known.push(p.clone());
         }
@@ -549,17 +572,8 @@ fn acknowledge() -> ExitCode {
     )
     .and_then(|()| fs::remove_file(dir.join(PENDING)));
     match ok {
-        Ok(()) => {
-            println!(
-                "(list: {}; delete a line to forget it)",
-                dir.join(KNOWN).display()
-            );
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("nox doctor: {e}");
-            ExitCode::from(1)
-        }
+        Ok(()) => Outcome::ok(DoctorAck { known: pending }),
+        Err(e) => Outcome::fail(ErrorKind::Failed, e.to_string()),
     }
 }
 
@@ -596,12 +610,15 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
     let data = match load(&path) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("nox doctor: {e:#}");
-            return ExitCode::from(2);
+            return out::finish_quiet::<Doctor>(
+                "doctor",
+                Outcome::fail(ErrorKind::Missing, format!("{e:#}")),
+            );
         }
     };
     let mut t = Table {
         verbose,
+        collect: out::json(),
         ..Table::default()
     };
 
@@ -976,16 +993,39 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
         let _ = fs::write(dir.join("last"), format!("{boot}\n{}\n{xerr}\n", now()));
     }
 
-    println!();
-    println!(
-        "{} passed, {} failed, {} warnings, {} skipped",
-        t.pass, t.fail, t.warn, t.skip
-    );
-    if t.fail == 0 {
-        ExitCode::SUCCESS
+    finish_doctor(t)
+}
+
+/// The reply of a run: every row, the counts, `failed` when a check failed
+fn doctor_outcome(t: Table) -> Outcome<Doctor> {
+    let d = Doctor {
+        checks: t.rows,
+        pass: t.pass,
+        fail: t.fail,
+        warn: t.warn,
+        skip: t.skip,
+    };
+    if d.fail == 0 {
+        Outcome::ok(d)
     } else {
-        ExitCode::FAILURE
+        let msg = format!("{} checks failed", d.fail);
+        Outcome::partial(d, ErrorKind::Failed, msg)
     }
+}
+
+/// The summary line of the text output (after the rows)
+fn summary(d: &Doctor) -> String {
+    format!(
+        "{} passed, {} failed, {} warnings, {} skipped",
+        d.pass, d.fail, d.warn, d.skip
+    )
+}
+
+fn finish_doctor(t: Table) -> ExitCode {
+    out::finish("doctor", doctor_outcome(t), |d| {
+        println!();
+        println!("{}", summary(d));
+    })
 }
 
 /// dom0's pulse server for the VMs (dom0/vm-audio.nix)
@@ -1203,7 +1243,7 @@ pub fn parse_usb_list(s: &str) -> Vec<UsbDev> {
         .collect()
 }
 
-/// vm-usb's assignments (/run/vm-usb/assign): (busid, vendor:product, vm);
+/// nox usb's assignments (/run/vm-usb/assign): (busid, vendor:product, vm);
 /// vm `-`: detached by hand, stays in sys-usb
 pub fn parse_assign(s: &str) -> Vec<(String, String, String)> {
     s.lines()
@@ -1230,7 +1270,7 @@ pub struct UsbProblem {
 /// (2026-10-10)
 const USB_GRACE_S: u64 = 60;
 
-/// Where sys-usb's devices are vs. where the registry and vm-usb want them:
+/// Where sys-usb's devices are vs. where the registry and nox usb want them:
 /// a device on a VM outside its allowedOwners, assigned to a running VM but
 /// not in use there, exported without an assignment, or not on its running
 /// defaultOwner VM
@@ -2158,5 +2198,51 @@ mod tests {
         t.row(Stat::Skip, "c", "");
         t.row(Stat::Fail, "d", "");
         assert_eq!((t.pass, t.fail, t.warn, t.skip), (1, 1, 1, 1));
+    }
+
+    #[test]
+    fn json_table_collects_every_row() {
+        // json mode: all rows whatever -v says, details included, nothing printed
+        let mut t = Table {
+            collect: true,
+            ..Table::default()
+        };
+        t.row(Stat::Pass, "rpc chat", "ok");
+        t.row_more(
+            Stat::Warn,
+            "kernel errors",
+            "2 new",
+            &["a".into(), "b".into()],
+        );
+        t.row(Stat::Skip, "xl dmesg", "refused");
+        t.row(Stat::Fail, "failed units", "x.service");
+        assert!(!t.header);
+        assert_eq!((t.pass, t.fail, t.warn, t.skip), (1, 1, 1, 1));
+        assert_eq!(t.rows.len(), 4);
+        assert_eq!(t.rows[0].stat, CheckStat::Pass);
+        assert_eq!(t.rows[0].more, Vec::<String>::new());
+        assert_eq!(t.rows[1].stat, CheckStat::Warn);
+        assert_eq!(t.rows[1].more, ["a", "b"]);
+        let o = doctor_outcome(t);
+        let d = o.data.unwrap();
+        assert_eq!(d.checks.len(), 4);
+        assert_eq!(d.fail, 1);
+        let e = o.error.unwrap();
+        assert_eq!(e.kind, ErrorKind::Failed);
+        assert_eq!(e.message, "1 checks failed");
+        // text mode keeps no rows
+        let mut q = Table::default();
+        q.row(Stat::Pass, "a", "");
+        assert!(q.rows.is_empty());
+    }
+
+    #[test]
+    fn doctor_outcome_without_failures() {
+        let mut t = Table::default();
+        t.row(Stat::Warn, "a", "");
+        let o = doctor_outcome(t);
+        assert!(o.error.is_none());
+        let d = o.data.unwrap();
+        assert_eq!(summary(&d), "0 passed, 0 failed, 1 warnings, 0 skipped");
     }
 }

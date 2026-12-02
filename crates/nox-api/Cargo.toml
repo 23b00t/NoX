@@ -1,0 +1,13 @@
+[package]
+name = "nox-api"
+version = "0.1.0"
+description = "The machine-readable interface of the nox command (nox --json): reply envelope, exit codes, data types"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

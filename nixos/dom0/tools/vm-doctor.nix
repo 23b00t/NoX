@@ -50,7 +50,7 @@ in
       clip = clipPolicy h;
     }) hosts;
     # USB (modules/xen-usb.nix, vms/usb-links.nix): sys-usb's controllers and
-    # the registry inventory, compared with what sys-usb and vm-usb report
+    # the registry inventory, compared with what sys-usb and `nox usb` report
     usb =
       if hasSysUsb then
         {

@@ -122,7 +122,7 @@
     "L+ /home/user/.config/yazi/plugins - - - - /etc/yazi/plugins"
   ];
 
-  # The mount plugin uses udisksctl (USB storage from sys-usb via vm-usb)
+  # The mount plugin uses udisksctl (USB storage from sys-usb via `nox usb`)
   services.udisks2.enable = true;
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {

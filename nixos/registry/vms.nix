@@ -346,7 +346,7 @@ let
     labTarget = mkOption {
       type = types.nullOr types.bool;
       default = null;
-      description = "kali may test this VM's apps over the lab bridge (vm-lab attach). Default: false.";
+      description = "kali may test this VM's apps over the lab bridge (nox lab attach). Default: false.";
     };
     explorer = mkOption {
       type = types.nullOr types.bool;

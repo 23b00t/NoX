@@ -4534,7 +4534,7 @@ integer between 1 and 254 (both inclusive)
 
 
 
-kali may test this VM’s apps over the lab bridge (vm-lab attach)\. Default: false\.
+kali may test this VM’s apps over the lab bridge (nox lab attach)\. Default: false\.
 
 
 

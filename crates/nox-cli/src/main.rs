@@ -1,26 +1,35 @@
 //! nox: one command for the NoX tools in dom0.
 //!
-//! Moving from scripts to Rust tool by tool (xen-migration.md, nox-cli
-//! spec): `doctor`, `backup`, `run`/`exec` and `list`/`start`/`stop`/`restart`
-//! run here (src/doctor.rs, src/backup.rs, src/run.rs, src/manage.rs), so
-//! does the hidden `term-filter` (src/term_filter.rs, for dom0-update);
-//! every other subcommand execs the script that does the work (vm-clip,
-//! nox-copy, dom0-update, update-all, vm-usb, …), found on PATH, so its
-//! output and exit code are the script's own.
+//! The commands run here, one module each (src/manage.rs, usb.rs, …),
+//! except the ones that stay scripts: `update`/`rebuild` (dom0-update,
+//! update-all: the builder trust chain) and `clip` (vm-clip, a desktop
+//! keybinding); `ssh` execs ssh. `--json` (src/out.rs, crates/nox-api):
+//! one reply on stdout, for the commands that have data; the others refuse
+//! it.
 
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use nox_api::{vm, ErrorKind};
 
 mod backup;
+mod copy;
 mod doctor;
+mod lab;
 mod manage;
+mod out;
+mod printers;
+mod pull;
 mod registry;
+mod rollback;
+mod rpc;
 mod run;
 mod sys;
 mod term_filter;
+mod usb;
 
+use out::Outcome;
 use sys::exec;
 
 #[derive(Parser)]
@@ -31,6 +40,10 @@ use sys::exec;
     long_about = "Manage the NoX domains from dom0.\n\nWithout a command: the running VMs (`nox list --running`)."
 )]
 struct Cli {
+    /// One JSON reply on stdout instead of text (nox-api; commands without
+    /// data refuse it)
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -59,20 +72,15 @@ struct Filter {
     group: Option<String>,
 }
 
-impl Filter {
-    fn args(&self) -> Vec<OsString> {
-        let mut a: Vec<OsString> = Vec::new();
-        if self.running {
-            a.push("--running".into());
+impl Select {
+    /// The selection manage.rs works on
+    fn sel(self) -> manage::Sel {
+        manage::Sel {
+            names: self.vms,
+            running: self.filter.running,
+            stale: self.filter.stale,
+            group: self.filter.group,
         }
-        if self.stale {
-            a.push("--stale".into());
-        }
-        if let Some(g) = &self.group {
-            a.push("--group".into());
-            a.push(g.into());
-        }
-        a
     }
 }
 
@@ -206,12 +214,16 @@ enum Cmd {
     #[command(long_about = BACKUP_ABOUT)]
     Backup(Backup),
     /// Copy a file once from a VM's ~/outbox into dom0 (~/Incoming/<vm>/,
-    /// vm-pull, asks first); without a file, list the outbox
+    /// asks first unless -y); without a file, list the outbox
     Pull {
         /// VM name or short alias
         vm: String,
         /// File name in the VM's ~/outbox
         file: Option<String>,
+        /// Copy without asking (needed with --json: the question is on the
+        /// terminal)
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Start a program in a VM (GUI programs show up in dom0 over wprs)
     Run {
@@ -326,7 +338,7 @@ enum Cmd {
         action: Usb,
     },
     /// The lab bridge: a labTarget VM (registry) on sys-firewall's vm-lab
-    /// while kali tests its apps (vm-lab; gone after a restart of the VM)
+    /// while kali tests its apps (gone after a restart of the VM)
     Lab {
         #[command(subcommand)]
         action: Lab,
@@ -613,19 +625,24 @@ enum Mic {
 const MIC_UNIT: &str = "nox-pulse-mic.service";
 
 fn mic(action: Mic) -> ExitCode {
-    let verb = match action {
-        Mic::On => "start",
-        Mic::Off => "stop",
+    let on = || sys::run("systemctl", ["--user", "is-active", "--quiet", MIC_UNIT]) == 0;
+    let (command, verb) = match action {
+        Mic::On => ("mic on", "start"),
+        Mic::Off => ("mic off", "stop"),
         Mic::Status => {
-            let on = sys::run("systemctl", ["--user", "is-active", "--quiet", MIC_UNIT]) == 0;
-            println!("{}", if on { "on" } else { "off" });
-            return ExitCode::SUCCESS;
+            return out::finish("mic status", Outcome::ok(vm::Mic { on: on() }), |m| {
+                println!("{}", if m.on { "on" } else { "off" })
+            });
         }
     };
-    match sys::run("systemctl", ["--user", verb, MIC_UNIT]) {
-        0 => ExitCode::SUCCESS,
-        c => ExitCode::from(u8::try_from(c).unwrap_or(1)),
-    }
+    let o = match sys::run("systemctl", ["--user", verb, MIC_UNIT]) {
+        0 => Outcome::ok(vm::Mic { on: on() }),
+        c => Outcome::fail(
+            ErrorKind::Failed,
+            format!("systemctl --user {verb} {MIC_UNIT} failed (exit {c})"),
+        ),
+    };
+    out::finish_quiet(command, o)
 }
 
 #[derive(Subcommand)]
@@ -650,6 +667,10 @@ enum Usb {
         /// busid
         busid: String,
     },
+    /// Keep the assignments (defaultOwner, VM restarts, unplugging): the
+    /// loop of the service vm-usb-auto
+    #[command(hide = true)]
+    Auto,
 }
 
 #[derive(Subcommand)]
@@ -727,14 +748,8 @@ fn build_args(
     a
 }
 
-fn vm_action(action: &str, sel: Select, fresh: bool) -> ExitCode {
-    let mut a: Vec<OsString> = vec![action.into()];
-    if fresh {
-        a.push("--fresh".into());
-    }
-    a.extend(sel.filter.args());
-    a.extend(sel.vms.into_iter().map(OsString::from));
-    manage::main(&a)
+fn vm_action(action: vm::VmAction, sel: Select, fresh: bool) -> ExitCode {
+    manage::act(action, &sel.sel(), fresh)
 }
 
 /// Where `nox xen|nix|root` read their entries (NixOS module programs.nox)
@@ -838,8 +853,9 @@ eval "$c""#;
     exec("bash", ["-c", script, "nox", entry.cmd.as_str()])
 }
 
-/// `nox disp [--from <vm>] [cmd…]`: vm-disp with the disposable to use
-/// (`--vm disp-<vm>`, the registry entry NoX adds for `hasDisposable`).
+/// `nox disp [--from <vm>] [cmd…]`: start the disposable (`disp`, or `disp-<vm>`,
+/// the registry entry NoX adds for `hasDisposable`), wait for its relay and
+/// run cmd in it (foot by default).
 /// A disposable that is down starts only if Xen has its boot memory free:
 /// otherwise systemd retried the start for minutes ("can't allocate low
 /// memory", 2026-10-28)
@@ -851,7 +867,6 @@ fn disp(from: Option<String>, cmd: Vec<OsString>) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut a: Vec<OsString> = Vec::new();
     let vm = match from {
         Some(base) => {
             let name = registry::find(&domains, &base).map_or(base.clone(), |d| d.name.clone());
@@ -860,7 +875,6 @@ fn disp(from: Option<String>, cmd: Vec<OsString>) -> ExitCode {
                 eprintln!("nox: {base} has no disposable (hasDisposable = true in vms.nix)");
                 return ExitCode::from(1);
             }
-            a.extend(["--vm".into(), vm.clone().into()]);
             vm
         }
         None => "disp".to_string(),
@@ -871,8 +885,27 @@ fn disp(from: Option<String>, cmd: Vec<OsString>) -> ExitCode {
             return ExitCode::from(1);
         }
     }
-    a.extend(cmd);
-    exec("vm-disp", a)
+    let started = manage::act_one(nox_api::vm::VmAction::Start, &vm);
+    if !started.ok {
+        if let Some(m) = started.message {
+            eprintln!("nox: {m}");
+        }
+        return ExitCode::from(1);
+    }
+    // A fresh disposable needs its volumes made and a boot: wait for its relay
+    let marker = format!("/run/nox-relay/{vm}.ready");
+    for _ in 0..240 {
+        if std::path::Path::new(&marker).exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let cmd = if cmd.is_empty() {
+        vec![OsString::from("foot")]
+    } else {
+        cmd
+    };
+    run::main(false, &vm, &cmd)
 }
 
 /// Xen's free memory (MiB) is enough for `d`'s boot memory, or it runs
@@ -902,29 +935,121 @@ fn enough_memory(vm: &str, need: u64, free: u64) -> Result<(), String> {
     }
 }
 
+/// The commands with a JSON reply (nox-api); the others refuse --json
+fn has_json(cmd: &Cmd) -> bool {
+    match cmd {
+        Cmd::List { .. }
+        | Cmd::Start { .. }
+        | Cmd::Stop(_)
+        | Cmd::Restart { .. }
+        | Cmd::Pull { .. }
+        | Cmd::Copy { .. }
+        | Cmd::Mic { .. }
+        | Cmd::Lab { .. }
+        | Cmd::Input { .. }
+        | Cmd::Doctor { .. }
+        | Cmd::Rollback { .. }
+        | Cmd::Gc { .. } => true,
+        Cmd::Printers { menu } => !menu,
+        Cmd::Usb { action } => !matches!(action, Usb::Auto),
+        Cmd::Backup(b) => matches!(
+            b.action,
+            Some(BackupCmd::List | BackupCmd::Disks { .. } | BackupCmd::Close)
+                | Some(BackupCmd::Prune { dry_run: true, .. })
+        ),
+        Cmd::Disp { .. }
+        | Cmd::Run { .. }
+        | Cmd::Exec { .. }
+        | Cmd::Ssh { .. }
+        | Cmd::Clip { .. }
+        | Cmd::Update { .. }
+        | Cmd::Rebuild { .. }
+        | Cmd::Xen(_)
+        | Cmd::Nix(_)
+        | Cmd::Root(_)
+        | Cmd::TermFilter { .. } => false,
+    }
+}
+
+/// The subcommand words of a parsed command line, e.g. `usb attach`
+fn words(m: &clap::ArgMatches) -> String {
+    let mut w = Vec::new();
+    let mut cur = m;
+    while let Some((name, sub)) = cur.subcommand() {
+        w.push(name);
+        cur = sub;
+    }
+    w.join(" ")
+}
+
+/// argv for clap, with the subcommand words; a parse error under --json
+/// becomes a usage reply
+fn parse_cli(args: Vec<OsString>) -> Result<(Cli, String), ExitCode> {
+    use clap::FromArgMatches;
+    let json = args.iter().any(|a| a == "--json");
+    let parsed = Cli::command()
+        .try_get_matches_from(help_word(args))
+        .and_then(|m| Ok((Cli::from_arg_matches(&m)?, words(&m))));
+    match parsed {
+        Ok(p) => Ok(p),
+        Err(e)
+            if json
+                && !matches!(
+                    e.kind(),
+                    clap::error::ErrorKind::DisplayHelp
+                        | clap::error::ErrorKind::DisplayVersion
+                        | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                ) =>
+        {
+            out::set_json(true);
+            let msg = e.render().to_string();
+            let first = msg
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("error: ");
+            Err(out::finish_quiet::<()>(
+                "",
+                Outcome::fail(ErrorKind::Usage, first),
+            ))
+        }
+        Err(e) => e.exit(),
+    }
+}
+
 fn main() -> ExitCode {
     sys::default_sigpipe();
     let args: Vec<OsString> = std::env::args_os().collect();
-    let cli = Cli::parse_from(help_word(args));
+    let (cli, name) = match parse_cli(args) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    out::set_json(cli.json);
+    if cli.json && cli.command.as_ref().is_some_and(|c| !has_json(c)) {
+        return out::finish_quiet::<()>(
+            &name,
+            Outcome::fail(ErrorKind::Usage, format!("nox {name} has no --json output")),
+        );
+    }
     let Some(cmd) = cli.command else {
-        return manage::main(&["status".into(), "--running".into()]);
+        return manage::list(&manage::Sel {
+            running: true,
+            ..manage::Sel::default()
+        });
     };
     match cmd {
-        Cmd::List { filter } => {
-            let mut a: Vec<OsString> = vec!["status".into()];
-            a.extend(filter.args());
-            manage::main(&a)
-        }
-        Cmd::Start { sel, fresh } => vm_action("start", sel, fresh.fresh),
-        Cmd::Stop(sel) => vm_action("stop", sel, false),
-        Cmd::Restart { sel, fresh } => vm_action("restart", sel, fresh.fresh),
+        Cmd::List { filter } => manage::list(&manage::Sel {
+            names: Vec::new(),
+            running: filter.running,
+            stale: filter.stale,
+            group: filter.group,
+        }),
+        Cmd::Start { sel, fresh } => vm_action(vm::VmAction::Start, sel, fresh.fresh),
+        Cmd::Stop(sel) => vm_action(vm::VmAction::Stop, sel, false),
+        Cmd::Restart { sel, fresh } => vm_action(vm::VmAction::Restart, sel, fresh.fresh),
         Cmd::Disp { from, cmd } => disp(from, cmd),
         Cmd::Backup(b) => backup::main(backup_req(b)),
-        Cmd::Pull { vm, file } => {
-            let mut a: Vec<OsString> = vec![vm.into()];
-            a.extend(file.map(OsString::from));
-            exec("vm-pull", a)
-        }
+        Cmd::Pull { vm, file, yes } => pull::main(&vm, file.as_deref(), yes),
         Cmd::Run { vm, cmd } => run::main(false, &vm, &cmd),
         Cmd::Exec { vm, cmd } => run::main(true, &vm, &cmd),
         Cmd::Ssh { vm, args } => {
@@ -944,23 +1069,13 @@ fn main() -> ExitCode {
             dry_run,
             max,
             args,
-        } => {
-            let mut a: Vec<OsString> = Vec::new();
-            if move_ {
-                a.push("-m".into());
-            }
-            if dry_run {
-                a.push("-n".into());
-            }
-            if let Some(m) = max {
-                a.push("--max".into());
-                a.push(m.to_string().into());
-            }
-            a.push("--".into());
-            a.extend(args);
-            exec("nox-copy", a)
-        }
-        Cmd::Printers { menu } => exec("nox-printers", if menu { vec!["--menu"] } else { vec![] }),
+        } => copy::main(copy::Req {
+            move_,
+            dry_run,
+            max,
+            args,
+        }),
+        Cmd::Printers { menu } => printers::main(menu),
         Cmd::Update {
             all,
             yes,
@@ -997,33 +1112,24 @@ fn main() -> ExitCode {
         }
         Cmd::Mic { action } => mic(action),
         Cmd::Usb { action } => match action {
-            Usb::List => exec("vm-usb", ["list"]),
-            Usb::Attach { device, vm } => exec("vm-usb", ["attach".to_string(), device, vm]),
-            Usb::Detach { device } => exec("vm-usb", ["detach".to_string(), device]),
-            Usb::AllowInput { busid } => exec("vm-usb", ["allow-input".to_string(), busid]),
+            Usb::List => usb::list(),
+            Usb::Attach { device, vm } => usb::attach(&device, &vm),
+            Usb::Detach { device } => usb::detach(&device),
+            Usb::AllowInput { busid } => usb::allow_input(&busid),
+            Usb::Auto => usb::auto(),
         },
-        Cmd::Lab { .. } if !sys::on_path("vm-lab") => {
-            eprintln!("nox: this machine has no lab bridge (NoX services.xen-lab, with kali)");
-            ExitCode::from(1)
-        }
         Cmd::Lab { action } => match action {
-            Lab::List => exec("vm-lab", ["status"]),
-            Lab::Attach { vm } => exec("vm-lab", ["attach".to_string(), vm]),
-            Lab::Detach { vm } => exec("vm-lab", ["detach".to_string(), vm]),
+            Lab::List => lab::list(),
+            Lab::Attach { vm } => lab::attach(&vm),
+            Lab::Detach { vm } => lab::detach(&vm),
         },
         Cmd::Input { action } => match action {
-            Input::To { vm, bt } => {
-                let mut args = vec![vm];
-                if bt {
-                    args.push("--bt".to_string());
-                }
-                exec("input-to", args)
-            }
-            Input::Back { vm } => exec("input-back", vm),
+            Input::To { vm, bt } => usb::input_to(&vm, bt),
+            Input::Back { vm } => usb::input_back(vm.as_deref()),
         },
         Cmd::Doctor { verbose, ack, mark } => {
             if ack {
-                doctor::main_args(&["--ack".into()])
+                doctor::ack()
             } else {
                 doctor::run_doctor(verbose, mark)
             }
@@ -1035,26 +1141,20 @@ fn main() -> ExitCode {
             unmark,
             reset,
         } => {
-            let mut a = vec![vm];
-            if let Some(g) = gen {
-                a.push("--gen".into());
-                a.push(g);
+            let op = if let Some(g) = gen {
+                rollback::Op::Gen(g)
             } else if mark {
-                a.push("--mark".into());
+                rollback::Op::Mark
             } else if unmark {
-                a.push("--unmark".into());
+                rollback::Op::Unmark
             } else if reset {
-                a.push("--reset".into());
-            }
-            exec("vm-rollback", a)
+                rollback::Op::Reset
+            } else {
+                rollback::Op::List
+            };
+            rollback::main(&vm, op)
         }
-        Cmd::Gc { keep, dry_run } => {
-            let mut a = vec!["--keep".to_string(), keep.to_string()];
-            if dry_run {
-                a.push("--dry-run".into());
-            }
-            exec("vm-gc", a)
-        }
+        Cmd::Gc { keep, dry_run } => rollback::gc(keep, dry_run),
         Cmd::Xen(p) => pick("xen", p),
         Cmd::Nix(p) => pick("nix", p),
         Cmd::Root(p) => pick("root", p),
@@ -1356,7 +1456,7 @@ mod tests {
             panic!("not restart")
         };
         assert_eq!(sel.vms, ["chat", "irc"]);
-        assert_eq!(sel.filter.args(), ["--stale"]);
+        assert!(sel.filter.stale && !sel.filter.running && sel.filter.group.is_none());
         assert!(!fresh.fresh);
     }
 

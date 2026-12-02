@@ -7,9 +7,14 @@ _nox_vms() {
 }
 
 _nox() {
+  # `nox --json <cmd> …`: complete as without it
+  if [ "${COMP_WORDS[1]-}" = --json ] && [ "$COMP_CWORD" -gt 1 ]; then
+    COMP_WORDS=("${COMP_WORDS[0]}" "${COMP_WORDS[@]:2}")
+    COMP_CWORD=$((COMP_CWORD - 1))
+  fi
   local cur=${COMP_WORDS[COMP_CWORD]} cmd=${COMP_WORDS[1]-} words="" i n=0
   if [ "$COMP_CWORD" -eq 1 ]; then
-    words="list ls start stop restart disp backup pull run exec ssh clip copy printers update rebuild usb input lab doctor rollback gc xen nix root help --help --version"
+    words="list ls start stop restart disp backup pull run exec ssh clip copy printers update rebuild usb input lab doctor rollback gc xen nix root help --json --help --version"
     mapfile -t COMPREPLY < <(compgen -W "$words" -- "$cur")
     return
   fi
@@ -66,7 +71,7 @@ _nox() {
         esac
       fi
       ;;
-    pull) [ "$n" -eq 0 ] && words="$(_nox_vms)" ;;
+    pull) if [ "$n" -eq 0 ]; then words="$(_nox_vms)"; else words="-y --yes"; fi ;;
     update) words="--all --switch --machine --branch" ;;
     rebuild) words="--all --switch --iso --machine --branch" ;;
     rollback)

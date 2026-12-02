@@ -204,7 +204,7 @@ in
               esac
             '';
 
-            # One-time copy into dom0 (dom0's `vm-pull` / `nox pull`, Qubes
+            # One-time copy into dom0 (dom0's `nox pull`, Qubes
             # `qvm-run --pass-io` model): only dom0 calls, only plain files
             # directly in ~/outbox. First line `list` (name<TAB>bytes per line)
             # or `get <name>` (answer `ok <bytes>`, then the file zstd-compressed:

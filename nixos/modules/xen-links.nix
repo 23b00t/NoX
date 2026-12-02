@@ -5,7 +5,7 @@
 #   (driver domain restarted), reports hotplug errors, or is not connected
 #   for `graceRounds` rounds
 # - USB/IP links go to every Xen target VM (vms/usb-links.nix); which devices
-#   a VM gets is up to vm-usb (modules/xen-usb.nix)
+#   a VM gets is up to `nox usb` (modules/xen-usb.nix)
 {
   lib,
   pkgs,

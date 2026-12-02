@@ -28,9 +28,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nox_api::backup::{
+    BackupClose, BackupDisks, BackupList, BackupPrune, DiskInfo, Generation, PruneTarget,
+    StoredDisk, TargetDisks, TargetGenerations,
+};
+use nox_api::{Error, ErrorKind};
 use serde::Deserialize;
 
 use crate::manage;
+use crate::out::{self, Outcome};
 use crate::registry::{self, Domain};
 use crate::sys;
 
@@ -112,9 +118,9 @@ pub enum Kind {
 
 static LOG: Mutex<Option<File>> = Mutex::new(None);
 
-/// A line to stdout and to the log of the run
+/// A line to stdout (under --json stderr) and to the log of the run
 fn say(s: &str) {
-    println!("{s}");
+    out::say(s);
     log_line(s);
 }
 
@@ -509,13 +515,19 @@ impl Session {
             }
             open = "open-test";
         } else {
-            // The backup disk by busid (it is not in the USB inventory)
-            sys::run("vm-usb", ["list"]);
+            // The backup disk by busid (it is not in the USB inventory).
+            // The table is part of the question: stderr, so --json keeps
+            // stdout to its one line (as `vm-usb list` did through sys::run)
+            match crate::usb::devices() {
+                Ok(d) => eprint!("{}", crate::usb::render_list(&d)),
+                Err(e) => eprintln!("nox backup: {}", e.message),
+            }
             let busid = prompt("busid of the backup disk: ").unwrap_or_default();
-            if busid.is_empty()
-                || sys::run("vm-usb", ["attach", busid.as_str(), "disp-backup"]) != 0
-            {
-                return Err(format!("attach of {busid} failed"));
+            if busid.is_empty() {
+                return Err("no busid".into());
+            }
+            if let Err(e) = crate::usb::attach_device(&busid, "disp-backup") {
+                return Err(format!("attach of {busid} failed: {}", e.message));
             }
         }
         // Three tries; disp-backup answers 3 for a wrong passphrase
@@ -808,33 +820,203 @@ fn exists(t: &Target, d: &str) -> bool {
     }
 }
 
-fn show_disks(data: &Data, names: &[String]) -> Result<(), String> {
-    let mut total = 0;
+/// The disks of the named targets (`nox backup disks`)
+fn disks_data(data: &Data, names: &[String]) -> Result<BackupDisks, Error> {
+    let mut res = BackupDisks::default();
     for n in names {
-        let t =
-            target(data, n).ok_or(format!("unknown target: {n} (see nox backup disks --all)"))?;
-        let mut line = String::new();
+        let t = target(data, n).ok_or_else(|| {
+            out::err(
+                ErrorKind::NotFound,
+                format!("unknown target: {n} (see nox backup disks --all)"),
+            )
+        })?;
+        let mut disks = Vec::new();
         for d in &t.disks {
             if !exists(t, &d.name) {
-                line += &format!("   {} (not created yet)", d.name);
+                disks.push(DiskInfo {
+                    name: d.name.clone(),
+                    exists: false,
+                    used: 0,
+                    size: 0,
+                });
                 continue;
             }
             let used = used_of(t, &d.name);
-            total += used;
-            line += &format!(
-                "   {} {} of {}",
-                d.name,
-                human(used),
-                human(size_of(t, &d.name))
-            );
+            res.total_used += used;
+            disks.push(DiskInfo {
+                name: d.name.clone(),
+                exists: true,
+                used,
+                size: size_of(t, &d.name),
+            });
         }
-        println!("{:<20}{line}", t.name);
+        res.targets.push(TargetDisks {
+            name: t.name.clone(),
+            disks,
+        });
+    }
+    Ok(res)
+}
+
+/// The text of `nox backup disks`
+fn disks_text(d: &BackupDisks) -> Vec<String> {
+    let mut lines = Vec::new();
+    for t in &d.targets {
+        let mut line = String::new();
+        for k in &t.disks {
+            if k.exists {
+                line += &format!("   {} {} of {}", k.name, human(k.used), human(k.size));
+            } else {
+                line += &format!("   {} (not created yet)", k.name);
+            }
+        }
+        lines.push(format!("{:<20}{line}", t.name));
     }
     // What a backup of these targets reads (before compression)
-    if names.len() > 1 {
-        println!("{:<20}   {} used", "total", human(total));
+    if d.targets.len() > 1 {
+        lines.push(format!("{:<20}   {} used", "total", human(d.total_used)));
     }
-    Ok(())
+    lines
+}
+
+// ---------- list and prune output of disp-backup ----------
+
+/// A generation's directory name: YYYY-MM-DD_HHMMSS
+fn is_gen(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 17
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'_',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+/// What the `list` service prints → data. Lines: a hint, `  <target>
+/// <gen>[ (newest)]: <disk> <size>, …` (the target only on its first
+/// generation), `disk: <free> free of <size>`
+fn parse_list(lines: &[String]) -> BackupList {
+    let mut l = BackupList::default();
+    for line in lines {
+        if let Some(rest) = line.strip_prefix("disk: ") {
+            if let Some((free, size)) = rest.split_once(" free of ") {
+                l.free = Some(free.trim().to_string());
+                l.size = Some(size.trim().to_string());
+            }
+            continue;
+        }
+        let Some(body) = line.strip_prefix("  ") else {
+            continue;
+        };
+        let body = body.trim_start();
+        let (first, rest) = body.split_once(' ').unwrap_or((body, ""));
+        let (name, rest) = if is_gen(first) {
+            (None, body)
+        } else {
+            (Some(first), rest.trim_start())
+        };
+        let Some((head, disks)) = rest.split_once(':') else {
+            continue;
+        };
+        let (gen, newest) = match head.strip_suffix(" (newest)") {
+            Some(g) => (g, true),
+            None => (head, false),
+        };
+        let disks = disks
+            .split(", ")
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| {
+                let d = d.trim();
+                let (n, s) = d.split_once(' ').unwrap_or((d, ""));
+                StoredDisk {
+                    name: n.to_string(),
+                    size: s.to_string(),
+                }
+            })
+            .collect();
+        if let Some(n) = name {
+            l.targets.push(TargetGenerations {
+                name: n.to_string(),
+                generations: Vec::new(),
+            });
+        }
+        if let Some(t) = l.targets.last_mut() {
+            t.generations.push(Generation {
+                generation: gen.to_string(),
+                newest,
+                disks,
+            });
+        }
+    }
+    l
+}
+
+/// The text of `nox backup list` (what the service printed)
+fn list_text(l: &BackupList) -> Vec<String> {
+    let mut lines = vec!["restore: nox backup restore [--from <generation>] <target>".to_string()];
+    for t in &l.targets {
+        for (i, g) in t.generations.iter().enumerate() {
+            let label = if g.newest {
+                format!("{} (newest)", g.generation)
+            } else {
+                g.generation.clone()
+            };
+            let disks: Vec<String> = g
+                .disks
+                .iter()
+                .map(|d| format!("{} {}", d.name, d.size))
+                .collect();
+            let name = if i == 0 { t.name.as_str() } else { "" };
+            lines.push(format!("  {name:<10} {label}: {}", disks.join(", ")));
+        }
+    }
+    if let (Some(free), Some(size)) = (&l.free, &l.size) {
+        lines.push(format!("disk: {free} free of {size}"));
+    }
+    lines
+}
+
+/// What the `prune` service printed for `-n` → data (`would delete
+/// <target> <gen>` lines, or `nothing to delete`)
+fn parse_prune(lines: &[String], dry_run: bool) -> BackupPrune {
+    let mut p = BackupPrune {
+        dry_run,
+        targets: Vec::new(),
+    };
+    for line in lines {
+        let rest = line
+            .strip_prefix("would delete ")
+            .or_else(|| line.strip_prefix("delete "));
+        let Some((vm, gen)) = rest.and_then(|r| r.split_once(' ')) else {
+            continue;
+        };
+        match p.targets.last_mut() {
+            Some(t) if t.name == vm => t.generations.push(gen.to_string()),
+            _ => p.targets.push(PruneTarget {
+                name: vm.to_string(),
+                generations: vec![gen.to_string()],
+            }),
+        }
+    }
+    p
+}
+
+fn prune_text(p: &BackupPrune) -> Vec<String> {
+    let verb = if p.dry_run { "would delete" } else { "delete" };
+    let lines: Vec<String> = p
+        .targets
+        .iter()
+        .flat_map(|t| {
+            t.generations
+                .iter()
+                .map(move |g| format!("{verb} {} {g}", t.name))
+        })
+        .collect();
+    if lines.is_empty() {
+        vec!["nothing to delete".into()]
+    } else {
+        lines
+    }
 }
 
 // ---------- backup ----------
@@ -1478,16 +1660,69 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// The `--json` commands: their reply's `command`
+fn json_command(req: &Req) -> Option<&'static str> {
+    match req {
+        Req::Disks(_) => Some("backup disks"),
+        Req::List => Some("backup list"),
+        Req::Close => Some("backup close"),
+        Req::Prune { dry_run: true, .. } => Some("backup prune"),
+        _ => None,
+    }
+}
+
+/// One call of disp-backup's service with its lines kept (the disk is open):
+/// the lines on success, else they go to stderr
+fn capture(line: &str) -> Option<Vec<String>> {
+    let a = call(line, None, true);
+    for l in &a.text {
+        log_line(l);
+    }
+    if a.ok() {
+        Some(a.text)
+    } else {
+        for l in &a.text {
+            warn(l);
+        }
+        None
+    }
+}
+
+/// The reply of a command that read its data in a session
+fn read_outcome<T>(
+    r: Result<Option<Vec<String>>, String>,
+    what: &str,
+    parse: impl FnOnce(&[String]) -> T,
+) -> Outcome<T> {
+    match r {
+        Ok(Some(lines)) => Outcome::ok(parse(&lines)),
+        Ok(None) => Outcome::fail(ErrorKind::Failed, format!("{what} failed")),
+        Err(e) => Outcome::fail(ErrorKind::Failed, e),
+    }
+}
+
+fn print_lines(lines: Vec<String>) {
+    for l in lines {
+        println!("{l}");
+    }
+}
+
 pub fn main(req: Req) -> ExitCode {
     // a stream that breaks off must not kill nox before the disk is locked
     sys::ignore_sigpipe();
+    let command = json_command(&req);
+    // An error before any work: a reply with --json commands, else a warning
+    let bail = |kind: ErrorKind, msg: &str| match command {
+        Some(c) => out::finish_quiet::<()>(c, Outcome::fail(kind, msg)),
+        None => fail(msg),
+    };
     let data: Data = match registry::section("backup") {
         Ok(d) => d,
-        Err(e) => return fail(&format!("{e:#}")),
+        Err(e) => return bail(ErrorKind::Failed, &format!("{e:#}")),
     };
     let doms = match registry::domains() {
         Ok(d) => Arc::new(Doms(d)),
-        Err(e) => return fail(&format!("{e:#}")),
+        Err(e) => return bail(ErrorKind::Failed, &format!("{e:#}")),
     };
     let gen = generation_now();
     let pick = |sel: &Sel| match sel {
@@ -1501,33 +1736,50 @@ pub fn main(req: Req) -> ExitCode {
                 Sel::All => data.targets.iter().map(|t| t.name.clone()).collect(),
                 Sel::Names(v) => v.clone(),
             };
-            match show_disks(&data, &names) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(&e),
-            }
+            out::finish("backup disks", disks_data(&data, &names).into(), |d| {
+                print_lines(disks_text(d))
+            })
         }
         Req::Close => {
             if !doms.running("disp-backup") {
-                say("nothing open");
-                return ExitCode::SUCCESS;
+                let nothing = BackupClose {
+                    was_open: false,
+                    clean: true,
+                };
+                return out::finish("backup close", Outcome::ok(nothing), |_| {
+                    println!("nothing open")
+                });
             }
             if let Err(e) = sudo_keepalive() {
-                return fail(&e);
+                return bail(ErrorKind::Failed, &e);
             }
             let closed = call("close", None, false).ok();
             doms.systemctl("stop", "disp-backup");
-            if closed {
+            let state = BackupClose {
+                was_open: true,
+                clean: closed,
+            };
+            let o = if closed {
                 warn("disk locked, disp-backup stopped");
-                ExitCode::SUCCESS
+                Outcome::ok(state)
             } else {
                 // stopping disp-backup takes the disk away anyway, but unclean
-                warn("disp-backup stopped, but the disk was not unmounted cleanly: check it (nox backup list) before relying on the last run");
-                ExitCode::from(1)
-            }
+                Outcome::partial(
+                    state,
+                    ErrorKind::Failed,
+                    "disp-backup stopped, but the disk was not unmounted cleanly: check it (nox backup list) before relying on the last run",
+                )
+            };
+            out::finish("backup close", o, |_| {})
         }
-        Req::List => run_session(&doms, &format!("{gen}-list"), |_, _| {
-            call("list", None, false).ok()
-        }),
+        Req::List => {
+            let r = session(&doms, &format!("{gen}-list"), |_, _| capture("list"));
+            out::finish(
+                "backup list",
+                read_outcome(r, "listing the backups", parse_list),
+                |l| print_lines(list_text(l)),
+            )
+        }
         Req::Prune {
             keep,
             dry_run,
@@ -1535,7 +1787,10 @@ pub fn main(req: Req) -> ExitCode {
         } => {
             // the old `prune home|full …`: no target is called so
             if targets.iter().any(|t| t == "home" || t == "full") {
-                return fail("prune takes targets only: nox backup prune --keep N [target…]");
+                return bail(
+                    ErrorKind::Usage,
+                    "prune takes targets only: nox backup prune --keep N [target…]",
+                );
             }
             if keep == 0 && !dry_run {
                 let whom = if targets.is_empty() {
@@ -1551,8 +1806,17 @@ pub fn main(req: Req) -> ExitCode {
             }
             let dry = if dry_run { "-n" } else { "-" };
             let line = format!("prune {keep} {dry} {}", targets.join(" "));
+            let line = line.trim_end();
+            if dry_run {
+                let r = session(&doms, &format!("{gen}-prune"), |_, _| capture(line));
+                return out::finish(
+                    "backup prune",
+                    read_outcome(r, "the prune plan", |l| parse_prune(l, true)),
+                    |p| print_lines(prune_text(p)),
+                );
+            }
             run_session(&doms, &format!("{gen}-prune"), |_, _| {
-                call(line.trim_end(), None, false).ok()
+                call(line, None, false).ok()
             })
         }
         Req::Backup { sel, level } => {
@@ -1611,32 +1875,38 @@ fn record_last(ok: bool) {
     );
 }
 
-/// Log, sudo, Ctrl+C, the session around `work`; exit 1 if it fails
+/// Log, sudo, Ctrl+C, the session around `work` (None: it failed). Err:
+/// sudo or opening the disk failed (a failed open never leaves disp-backup
+/// running)
+fn session<T>(
+    doms: &Arc<Doms>,
+    log_name: &str,
+    work: impl FnOnce(&Path, Instant) -> Option<T>,
+) -> Result<Option<T>, String> {
+    let log = start_log(log_name);
+    // the duration in the summary: the whole run, opening the disk included
+    let t0 = Instant::now();
+    sudo_keepalive()?;
+    catch_sigint();
+    match Session::open(doms.clone()) {
+        Ok(_session) => Ok(work(&log, t0)),
+        Err(e) => {
+            doms.systemctl("stop", "disp-backup");
+            Err(e)
+        }
+    }
+}
+
+/// `session` for the runs that only print: exit 1 if it fails
 fn run_session(
     doms: &Arc<Doms>,
     log_name: &str,
     work: impl FnOnce(&Path, Instant) -> bool,
 ) -> ExitCode {
-    let log = start_log(log_name);
-    // the duration in the summary: the whole run, opening the disk included
-    let t0 = Instant::now();
-    if let Err(e) = sudo_keepalive() {
-        return fail(&e);
-    }
-    catch_sigint();
-    let ok = match Session::open(doms.clone()) {
-        Ok(_session) => work(&log, t0),
-        Err(e) => {
-            // a failed open never leaves disp-backup running
-            warn(&e);
-            doms.systemctl("stop", "disp-backup");
-            false
-        }
-    };
-    if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
+    match session(doms, log_name, |log, t0| work(log, t0).then_some(())) {
+        Ok(Some(())) => ExitCode::SUCCESS,
+        Ok(None) => ExitCode::from(1),
+        Err(e) => fail(&e),
     }
 }
 
@@ -1730,5 +2000,143 @@ mod tests {
     fn split_records() {
         let r: Vec<String> = records("a\r b\r\nc\n\nd".as_bytes()).collect();
         assert_eq!(r, ["a", " b", "c", "d"]);
+    }
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// What disp-backup's `list` prints (printf '  %-10s %s: %s')
+    const LIST: &str = "restore: nox backup restore [--from <generation>] <target>
+  coding     2026-11-01_120000: home 1.2 GB, var 300.0 MB
+             2026-11-02_120000 (newest): home 1.3 GB, var 310.0 MB
+  dom0       2026-11-02_120000 (newest): ssh 4.1 kB
+  long-name-vm 2026-11-02_120000 (newest): home 0.0 B
+disk: 12.3 GB free of 2.0 TB";
+
+    #[test]
+    fn list_parsed_and_rendered_like_the_service() {
+        let l = parse_list(&lines(LIST));
+        assert_eq!(l.targets.len(), 3);
+        assert_eq!(l.targets[0].name, "coding");
+        assert_eq!(l.targets[0].generations.len(), 2);
+        assert!(!l.targets[0].generations[0].newest);
+        assert!(l.targets[0].generations[1].newest);
+        assert_eq!(
+            l.targets[0].generations[0].disks[1],
+            StoredDisk {
+                name: "var".into(),
+                size: "300.0 MB".into()
+            }
+        );
+        assert_eq!(l.targets[2].name, "long-name-vm");
+        assert_eq!(l.free.as_deref(), Some("12.3 GB"));
+        assert_eq!(l.size.as_deref(), Some("2.0 TB"));
+        assert_eq!(list_text(&l), lines(LIST));
+        // an empty backup disk
+        let e = parse_list(&lines(
+            "restore: nox backup restore [--from <generation>] <target>\ndisk: 1.0 TB free of 2.0 TB",
+        ));
+        assert!(e.targets.is_empty());
+        assert_eq!(list_text(&e).len(), 2);
+    }
+
+    #[test]
+    fn prune_plan() {
+        let p = parse_prune(
+            &lines("would delete coding 2026-11-01_120000\nwould delete coding 2026-11-02_120000\nwould delete dom0 2026-11-01_120000"),
+            true,
+        );
+        assert!(p.dry_run);
+        assert_eq!(p.targets.len(), 2);
+        assert_eq!(p.targets[0].generations.len(), 2);
+        assert_eq!(
+            prune_text(&p),
+            lines("would delete coding 2026-11-01_120000\nwould delete coding 2026-11-02_120000\nwould delete dom0 2026-11-01_120000")
+        );
+        let none = parse_prune(&lines("nothing to delete"), true);
+        assert!(none.targets.is_empty());
+        assert_eq!(prune_text(&none), ["nothing to delete"]);
+        let real = parse_prune(&lines("delete a 2026-11-01_120000"), false);
+        assert_eq!(prune_text(&real), ["delete a 2026-11-01_120000"]);
+    }
+
+    #[test]
+    fn disks_text_is_the_old_format() {
+        let d = BackupDisks {
+            targets: vec![
+                TargetDisks {
+                    name: "coding".into(),
+                    disks: vec![
+                        DiskInfo {
+                            name: "home".into(),
+                            exists: true,
+                            used: 1_200_000_000,
+                            size: 8_000_000_000,
+                        },
+                        DiskInfo {
+                            name: "var".into(),
+                            exists: false,
+                            used: 0,
+                            size: 0,
+                        },
+                    ],
+                },
+                TargetDisks {
+                    name: "dom0".into(),
+                    disks: vec![DiskInfo {
+                        name: "ssh".into(),
+                        exists: true,
+                        used: 4096,
+                        size: 4096,
+                    }],
+                },
+            ],
+            total_used: 1_200_004_096,
+        };
+        assert_eq!(
+            disks_text(&d),
+            [
+                "coding                 home 1.2 GB of 8.0 GB   var (not created yet)",
+                "dom0                   ssh 4.1 kB of 4.1 kB",
+                "total                  1.2 GB used",
+            ]
+        );
+        // one target: no total
+        let one = BackupDisks {
+            targets: vec![d.targets[1].clone()],
+            total_used: 4096,
+        };
+        assert_eq!(disks_text(&one).len(), 1);
+    }
+
+    #[test]
+    fn disks_unknown_target_is_not_found() {
+        let e = disks_data(&data(), &["nope".into()]).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotFound);
+        assert_eq!(
+            e.message,
+            "unknown target: nope (see nox backup disks --all)"
+        );
+    }
+
+    #[test]
+    fn json_commands() {
+        assert_eq!(json_command(&Req::List), Some("backup list"));
+        assert_eq!(json_command(&Req::Close), Some("backup close"));
+        let prune = |dry_run| Req::Prune {
+            keep: 1,
+            dry_run,
+            targets: vec![],
+        };
+        assert_eq!(json_command(&prune(true)), Some("backup prune"));
+        assert_eq!(json_command(&prune(false)), None);
+    }
+
+    #[test]
+    fn gen_names() {
+        assert!(is_gen("2026-11-02_120000"));
+        assert!(!is_gen("coding"));
+        assert!(!is_gen("2026-11-02_12000x"));
     }
 }

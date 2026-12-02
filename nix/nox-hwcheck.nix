@@ -98,7 +98,7 @@ writeShellApplication {
 
     # USB inventory: "vendor:product class name" (class: input, bluetooth,
     # video, other). Live system: lsusb with the interface classes; dom0
-    # under Xen: the controllers are in sys-usb, vm-usb lists what it sees
+    # under Xen: the controllers are in sys-usb, nox usb list shows what it sees
     usbinv() {
       local d id cls name ifs
       if [ -n "$(ls /sys/bus/usb/devices 2>/dev/null)" ]; then
@@ -117,8 +117,8 @@ writeShellApplication {
           name="$(cat "$d/product" 2>/dev/null || echo "$id")"
           echo "$id $cls $name"
         done
-      elif command -v vm-usb >/dev/null; then
-        vm-usb list 2>/dev/null | awk 'NR > 1 && $4 != "" { print $2, "unknown", $3 }'
+      elif command -v nox >/dev/null; then
+        nox usb list 2>/dev/null | awk 'NR > 1 && $4 != "" { print $2, "unknown", $3 }'
       fi
     }
 

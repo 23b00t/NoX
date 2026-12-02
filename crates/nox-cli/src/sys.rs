@@ -44,14 +44,18 @@ where
     ExitCode::from(127)
 }
 
-/// Runs `prog args…` with inherited output; its exit code (1 if it was
-/// killed, 127 if it could not start)
+/// Runs `prog args…` with inherited output (its stdout on stderr under
+/// --json); its exit code (1 if it was killed, 127 if it could not start)
 pub fn run<I, S>(prog: &str, args: I) -> i32
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    match Command::new(prog).args(args).status() {
+    match Command::new(prog)
+        .args(args)
+        .stdout(crate::out::child_stdout())
+        .status()
+    {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("nox: cannot run {prog}: {e}");

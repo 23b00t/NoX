@@ -45,7 +45,7 @@
 
     common-config.enable = true;
 
-    # Disks attached via vm-usb: gnome-disks / udisksctl (format, LUKS)
+    # Disks attached via `nox usb`: gnome-disks / udisksctl (format, LUKS)
     udisks2.enable = true;
 
     # Phone transfers (Bluetooth adapter via `nox usb attach <busid> disp`,

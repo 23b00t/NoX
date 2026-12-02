@@ -103,7 +103,7 @@ in
         };
       };
 
-      # Keyboards live in sys-usb (and in steam via input-to): Ctrl+Alt+Del
+      # Keyboards live in sys-usb (and in steam via `nox input to`): Ctrl+Alt+Del
       # meant for dom0 (niri quit) rebooted sys-usb, all input dropped
       # (2026-10-15). Masked, the guest ignores it
       ctrlAltDelUnit = "/dev/null";
