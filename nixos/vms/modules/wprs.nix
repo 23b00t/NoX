@@ -53,6 +53,10 @@ in
         "/run/current-system/sw/bin/wprsd --framerate 120 --selection-sync false --data-control true"
         + lib.optionalString grants " --xen-grant-socket /run/wprs-grants.sock"
         + lib.optionalString (!config.nox.wprs.xwayland) " --enable-xwayland false";
+      # After a crash (2026-11-29: a panic while a wprsc connected) its apps
+      # are gone, but the next ones show again without a VM restart
+      Restart = "on-failure";
+      RestartSec = 1;
     };
     wantedBy = [ "default.target" ];
   };

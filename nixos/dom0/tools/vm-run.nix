@@ -26,7 +26,9 @@ in
     unit = if isImage vm then "xen-image@${vm.name}" else "microvm@${vm.name}";
     user = vm.user or "user";
     image = isImage vm;
-    wprs = relayListen vm ? wprs;
+    # (a VM shown by the GUI domain, registry `guivm`: vm-gui only starts
+    # the app, its windows go to sys-gui)
+    wprs = relayListen vm ? wprs || (vm.guivm or null) != null;
     footImage = footImage vm;
     storeGroup = vm.storeGroup or null;
     disposable = vm.disposable or false;

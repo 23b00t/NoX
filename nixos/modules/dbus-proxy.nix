@@ -1,4 +1,9 @@
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 # NOTE: Debug with: busctl --user list | grep -E 'StatusNotifier|Notifications|NetworkManager'
 # busctl --user monitor org.freedesktop.DBus
 # --log \
@@ -13,7 +18,8 @@ let
   });
 in
 {
-  systemd.user.services.vm-session-bus-proxy = {
+  # Where the desktop runs (dom0, or the GUI domain sys-gui: nox.desktop.enable)
+  config.systemd.user.services.vm-session-bus-proxy = lib.mkIf config.nox.desktop.enable {
     description = "Filtered host D-Bus proxy for VMs";
     wantedBy = [ "default.target" ];
 

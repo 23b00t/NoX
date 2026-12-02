@@ -67,46 +67,7 @@ let
     outgoing = vm.copy.outgoing or (if lib.hasPrefix "sys-" vm.name then "deny" else "ask");
   };
 
-  # nox-rpcd's question (ask/warn) as a rofi dialog in the session: args
-  # service source target ask|warn, for a copy also entries bytes names…
-  # (from the sender, so escaped). warn: allowed only by typing the target's
-  # name. No answer within 30 s = deny
-  copyAsk = pkgs.writeShellScript "nox-ask" ''
-    XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    export XDG_RUNTIME_DIR
-    for s in "$XDG_RUNTIME_DIR"/wayland-*; do
-      case "$s" in *.lock) continue ;; esac
-      [ -S "$s" ] && export WAYLAND_DISPLAY="''${s##*/}" && break
-    done
-    esc() { ${pkgs.gnused}/bin/sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
-    service="$1" source="$2" target="$3" mode="$4"
-    shift 4
-    msg="<b>$source</b> → <b>$target</b>: $service"
-    if [ "$service" = copy ] && [ $# -ge 2 ]; then
-      msg="$msg"$'\n'"$1 entries, $(${pkgs.coreutils}/bin/numfmt --to=iec "$2")B"
-      shift 2
-      for n in "$@"; do
-        msg="$msg"$'\n'"  $(printf '%s' "$n" | esc)"
-      done
-    fi
-    # The launcher theme has no message box: add one above the choices
-    rofi() {
-      timeout 30 ${pkgs.rofi}/bin/rofi -dmenu -theme /etc/xdg/rofi/config.rasi \
-        -theme-str 'mainbox { children: [ "inputbar", "message", "listview" ]; }
-          message { padding: 10px 14px; background-color: @main-bg; }
-          textbox { horizontal-align: 0; background-color: @main-bg; text-color: @main-fg; }
-          listview { lines: 2; }' \
-        "$@"
-    }
-    if [ "$mode" = warn ]; then
-      msg="<span foreground='${theme.color.urgent}'><b>$target is protected.</b></span>"$'\n'"$msg"$'\n'"Type <b>$target</b> to allow."
-      answer="$(rofi -p "$target?" -mesg "$msg" </dev/null)" || exit 1
-      [ "$answer" = "$target" ]
-    else
-      answer="$(printf 'Deny\nAllow\n' | rofi -i -no-custom -p "$service?" -mesg "$msg")" || exit 1
-      [ "$answer" = Allow ]
-    fi
-  '';
+  copyAsk = import ./ask.nix { inherit pkgs theme; };
 
   # Full system update (nox update --all): dom0 from the builder (--bump: new
   # flake inputs first), then the Debian systems inside the Whonix images,
@@ -385,6 +346,10 @@ in
     ../modules/xen-lab.nix
     ./vm-audio.nix
     ./screencast.nix
+    ./gui-domain.nix
+    ./gui-input.nix
+    ./audio-domain.nix
+    ./sysmaint.nix
     ../development
     inputs.nox.nixosModules.relay
     inputs.nox.nixosModules.rpc
@@ -494,60 +459,75 @@ in
     # Guest side: vms/modules/vchan-relay.nix
     nox-relay.host = {
       enable = true;
-      guests = lib.filterAttrs (_: g: g.serve != { } || g.listen != { }) (
-        lib.mapAttrs (
-          name: guest:
-          let
-            vm = vmRegistry.byName.${name} or { };
-            wprs = guest.config.config.systemd.user.services ? wprsd;
-            wprsGrants = wprs && (vm.wprsSharedMemory or true);
-          in
-          {
-            domain = "${name}-vm";
-            serve =
-              # One socket per guest in front of the agent, so its
-              # confirmation can name the VM (tools/github-agent-forward.nix)
-              lib.optionalAttrs (vm.allowGitHubAgent or false) {
-                github-agent = "/run/user/1000/github-agent/${name}.sock";
-              }
-              // lib.optionalAttrs (vm.enableHostDbusForward or true) {
-                dbus = "/run/user/1000/vm-session-bus.sock";
-              }
-              # sound (vm-audio.nix): playback only; the microphone only
-              # with the registry field `microphone` and while `nox mic on`
-              // lib.optionalAttrs wprs { pulse = "/run/user/1000/nox-pulse-vm/native"; }
-              // lib.optionalAttrs (wprs && (vm.microphone or false)) {
-                pulse-mic = "/run/user/1000/nox-pulse-mic/native";
-              }
-              # screen sharing (screencast.nix): the VM's portal asks, dom0
-              # picks and sends the picture back on the same connection
-              // lib.optionalAttrs (wprs && (vm.screenShare or false)) {
-                screencast = "/run/user/1000/nox-screencast/${name}.sock";
-              };
-            listen =
-              lib.optionalAttrs wprs {
-                wprs = {
-                  path = "/run/nox-relay/${name}-wprs.sock";
+      # (a guest with nox-rpc keeps its entry even when nothing else is
+      # relayed here: with the GUI and audio domain its streams go to those,
+      # and without the entry the relay would look the domain up as <name>)
+      guests =
+        lib.filterAttrs
+          (
+            name: g: g.serve != { } || g.listen != { } || builtins.elem name config.services.nox-rpc.host.guests
+          )
+          (
+            lib.mapAttrs (
+              name: guest:
+              let
+                vm = vmRegistry.byName.${name} or { };
+                wprs = guest.config.config.systemd.user.services ? wprsd;
+                # Windows shown by sys-gui (registry `guivm`, gui-domain.nix):
+                # dom0 neither reaches the guest's wprsd nor maps its pages
+                wprsHere = wprs && (vm.guivm or null) == null;
+                wprsGrants = wprsHere && (vm.wprsSharedMemory or true);
+                audioHere =
+                  (vm.audiovm or null) == null && !(name == "sys-audio" && vmRegistry.audioDomain == "sys-audio-pci");
+              in
+              {
+                domain = "${name}-vm";
+                serve =
+                  # One socket per guest in front of the agent, so its
+                  # confirmation can name the VM (tools/github-agent-forward.nix)
+                  lib.optionalAttrs (vm.allowGitHubAgent or false) {
+                    github-agent = "/run/user/1000/github-agent/${name}.sock";
+                  }
+                  // lib.optionalAttrs ((vm.enableHostDbusForward or true) && (vm.guivm or null) == null) {
+                    dbus = "/run/user/1000/vm-session-bus.sock";
+                  }
+                  # sound (vm-audio.nix): playback only; the microphone only
+                  # with the registry field `microphone` and while `nox mic on`
+                  # (not for the VMs of the audio domain, dom0/audio-domain.nix; nor for
+                  # sys-audio itself when it has the sound card)
+                  // lib.optionalAttrs (wprs && audioHere) { pulse = "/run/user/1000/nox-pulse-vm/native"; }
+                  // lib.optionalAttrs (wprs && audioHere && (vm.microphone or false)) {
+                    pulse-mic = "/run/user/1000/nox-pulse-mic/native";
+                  }
+                  # screen sharing (screencast.nix): the VM's portal asks, dom0
+                  # picks and sends the picture back on the same connection
+                  // lib.optionalAttrs (wprs && (vm.screenShare or false)) {
+                    screencast = "/run/user/1000/nox-screencast/${name}.sock";
+                  };
+                listen =
+                  lib.optionalAttrs wprsHere {
+                    wprs = {
+                      path = "/run/nox-relay/${name}-wprs.sock";
+                      owner = "1000:100";
+                    };
+                  }
+                  // lib.optionalAttrs guest.config.config.services.openssh.enable {
+                    # dom0's ssh to the guest (ProxyCommand in home/ssh.nix)
+                    ssh = {
+                      path = "/run/nox-relay/${name}-ssh.sock";
+                      owner = "1000:100";
+                    };
+                  };
+                # wprsc maps this guest's pixel buffers through it (nox-relay
+                # grants.rs: only this guest's grants, wprsc never opens
+                # /dev/xen/gntdev); vm-gui passes it when the socket exists
+                grants = lib.mkIf wprsGrants {
+                  path = "/run/nox-relay/${name}-grants.sock";
                   owner = "1000:100";
                 };
               }
-              // lib.optionalAttrs guest.config.config.services.openssh.enable {
-                # dom0's ssh to the guest (ProxyCommand in home/ssh.nix)
-                ssh = {
-                  path = "/run/nox-relay/${name}-ssh.sock";
-                  owner = "1000:100";
-                };
-              };
-            # wprsc maps this guest's pixel buffers through it (nox-relay
-            # grants.rs: only this guest's grants, wprsc never opens
-            # /dev/xen/gntdev); vm-gui passes it when the socket exists
-            grants = lib.mkIf wprsGrants {
-              path = "/run/nox-relay/${name}-grants.sock";
-              owner = "1000:100";
-            };
-          }
-        ) (lib.filterAttrs (_: vm: vm.config.config.microvm.hypervisor == "xen") config.microvm.vms)
-      );
+            ) (lib.filterAttrs (_: vm: vm.config.config.microvm.hypervisor == "xen") config.microvm.vms)
+          );
     };
   };
 
@@ -939,7 +919,11 @@ in
           };
         }
         // lib.mapAttrs' (n: _: lib.nameValuePair "microvm@${n}" afterSys) (
-          lib.filterAttrs (n: _: !builtins.elem n sysGroup.vms) config.microvm.vms
+          # sys-gui (the GUI domain, gui-domain.nix starts it at boot, not the
+          # autostart list) needs no driver domain: without it nothing is seen
+          lib.filterAttrs (
+            n: _: !builtins.elem n sysGroup.vms && !(n == "sys-gui" && vmRegistry.guiDomain != "dom0")
+          ) config.microvm.vms
         )
         // lib.mapAttrs' (n: _: lib.nameValuePair "xen-image@${n}" afterSys) (
           lib.filterAttrs (n: _: !builtins.elem n sysGroup.images) imageDomains

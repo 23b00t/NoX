@@ -30,27 +30,31 @@ let
   nameType = lib.types.strMatching "[a-z0-9-]{1,32}";
 
   # Guest: one call per connection; first line is "<service> <source>"
-  dispatch = pkgs.writeShellScript "nox-rpc-in" ''
-    set -u
-    IFS=' ' read -r service source || exit 1
-    if ! [[ "$service" =~ ^[a-z0-9-]{1,32}$ && "$source" =~ ^[a-z0-9-]{1,32}$ ]]; then
-      echo "error bad header"
-      exit 1
-    fi
-    case "$service" in
-    ${lib.concatStrings (
-      lib.mapAttrsToList (service: script: ''
-        ${service})
-        ${script}
-        ;;
-      '') cfg.guest.handlers
-    )}
-      *)
-        echo "error unknown service $service"
+  # (dom0: the same for host.handlers, target `host`)
+  dispatchFor =
+    name: handlers:
+    pkgs.writeShellScript name ''
+      set -u
+      IFS=' ' read -r service source || exit 1
+      if ! [[ "$service" =~ ^[a-z0-9-]{1,32}$ && "$source" =~ ^[a-z0-9-]{1,32}$ ]]; then
+        echo "error bad header"
         exit 1
-        ;;
-    esac
-  '';
+      fi
+      case "$service" in
+      ${lib.concatStrings (
+        lib.mapAttrsToList (service: script: ''
+          ${service})
+          ${script}
+          ;;
+        '') handlers
+      )}
+        *)
+          echo "error unknown service $service"
+          exit 1
+          ;;
+      esac
+    '';
+  dispatch = dispatchFor "nox-rpc-in" cfg.guest.handlers;
 
   # Guest handler `app`: only dom0 may start programs. Transient user units
   # outlive the call, get the user manager's environment (PATH, HOME as
@@ -59,49 +63,85 @@ let
     lib.mapAttrsToList (n: v: "--setenv=${n}=${v}") cfg.guest.apps.environment
     ++ map (u: "--property=After=${u}") cfg.guest.apps.after
   );
-  startApp = ''
-    if [ "$source" != dom0 ]; then
-      echo "error: only dom0 starts apps"
-      exit 1
-    fi
-    args=()
-    while IFS= read -r -d "" arg; do
-      args+=("$arg")
-    done
-    if [ "''${#args[@]}" -eq 0 ]; then
-      echo "error: no command"
-      exit 1
-    fi
-    XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    PATH="/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin"
-    export XDG_RUNTIME_DIR PATH
-    # Early in the guest's boot the user manager may not be up yet; wait
-    # for its bus (a file test, no delay once it runs)
-    for _ in $(seq 30); do
-      [ -S "$XDG_RUNTIME_DIR/bus" ] && break
-      sleep 1
-    done
-    # dom0 retries a call whose answer got lost (early boot) with the same
-    # token (`env NOX_APP_TOKEN=<hex> …`): the app runs as its unit, a
-    # repeated call doesn't start it twice (2026-10-17: foot came twice)
-    unit=()
-    if [ "''${args[0]}" = env ] && [[ "''${args[1]:-}" =~ ^NOX_APP_TOKEN=([0-9a-f]{8,32})$ ]]; then
-      unit=(--unit="nox-app-''${BASH_REMATCH[1]}")
-      if [ "$(systemctl --user show -p LoadState --value "nox-app-''${BASH_REMATCH[1]}.service")" = loaded ]; then
-        echo "ok: already started"
-        exit 0
+  # The GUI domain (registry `guivm`, apps.sources) starts programs like dom0
+  startApp =
+    lib.optionalString (cfg.guest.apps.sources != [ ]) ''
+      case "$source" in
+        ${lib.concatStringsSep " | " cfg.guest.apps.sources}) source=dom0 ;;
+      esac
+    ''
+    + ''
+      if [ "$source" != dom0 ]; then
+        echo "error: only dom0 starts apps"
+        exit 1
       fi
-    fi
-    # OOMPolicy=continue: when the OOM killer takes one process (e.g. magick
-    # in a terminal), the rest of the unit lives on; the default `stop` took
-    # foot with zellij, nvim and Claude along (2026-10-27)
-    if out="$(systemd-run --user --collect --quiet "''${unit[@]}" --property=OOMPolicy=continue ${runArgs} -- "''${args[@]}" 2>&1)"; then
-      echo "ok: started ''${args[0]}"
-    else
-      echo "error: $out"
-      exit 1
-    fi
-  '';
+      args=()
+      while IFS= read -r -d "" arg; do
+        args+=("$arg")
+      done
+      if [ "''${#args[@]}" -eq 0 ]; then
+        echo "error: no command"
+        exit 1
+      fi
+      XDG_RUNTIME_DIR="/run/user/$(id -u)"
+      PATH="/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin"
+      export XDG_RUNTIME_DIR PATH
+      # Early in the guest's boot the user manager may not be up yet; wait
+      # for its bus (a file test, no delay once it runs)
+      for _ in $(seq 30); do
+        [ -S "$XDG_RUNTIME_DIR/bus" ] && break
+        sleep 1
+      done
+      # dom0 retries a call whose answer got lost (early boot) with the same
+      # token (`env NOX_APP_TOKEN=<hex> …`): the app runs as its unit, a
+      # repeated call doesn't start it twice (2026-10-17: foot came twice)
+      unit=()
+      tok=""
+      if [ "''${args[0]}" = env ] && [[ "''${args[1]:-}" =~ ^NOX_APP_TOKEN=([0-9a-f]{8,32})$ ]]; then
+        tok="''${BASH_REMATCH[1]}"
+        # A start that fails at once (no such program, a crash right away:
+        # 2026-11-29 an app with no monitor yet) is an error, not "ok": the
+        # unit leaves its result here when it ends without success
+        failed="$XDG_RUNTIME_DIR/nox-app-$tok.failed"
+        rm -f "$failed"
+        unit=(
+          --unit="nox-app-$tok"
+          "--property=ExecStopPost=/bin/sh -c '[ \"\$\$1\" = success ] || echo \"\$\$2 \$\$3\" >$failed' sh \$SERVICE_RESULT \$EXIT_CODE \$EXIT_STATUS"
+        )
+        if [ "$(systemctl --user show -p LoadState --value "nox-app-''${BASH_REMATCH[1]}.service")" = loaded ]; then
+          echo "ok: already started"
+          exit 0
+        fi
+      fi
+      # OOMPolicy=continue: when the OOM killer takes one process (e.g. magick
+      # in a terminal), the rest of the unit lives on; the default `stop` took
+      # foot with zellij, nvim and Claude along (2026-10-27)
+      if ! out="$(systemd-run --user --collect --quiet "''${unit[@]}" --property=OOMPolicy=continue ${runArgs} -- "''${args[@]}" 2>&1)"; then
+        echo "error: $out"
+        exit 1
+      fi
+      # The program (after env and its assignments)
+      prog=""
+      for a in "''${args[@]}"; do
+        [ "$a" = env ] || [[ "$a" == *=* ]] || {
+          prog="$a"
+          break
+        }
+      done
+      if [ -n "$tok" ]; then
+        for _ in 1 2 3 4 5 6 7 8; do
+          [ -e "$failed" ] && break
+          sleep 0.1
+        done
+        if [ -e "$failed" ]; then
+          why="$(cat "$failed")"
+          rm -f "$failed"
+          echo "error: $prog ended at once ($why; journalctl --user -u nox-app-$tok in the VM)"
+          exit 1
+        fi
+      fi
+      echo "ok: started $prog"
+    '';
 
   # Both sides: manifest (entries, bytes, first names; nox-rpcd shows it in
   # the question and holds the stream to it) and the tar stream of the
@@ -403,6 +443,9 @@ let
       dom0-socket /run/nox-rpcd/dom0.sock
       copy-limit ${toString cfg.host.copyLimit}
     ''
+    + lib.optionalString (cfg.host.handlers != { }) ''
+      target host /run/nox-rpc-host.sock
+    ''
   );
 in
 {
@@ -454,6 +497,12 @@ in
           default = [ ];
           example = [ "wprsd.service" ];
           description = "User units started programs wait for (e.g. the display server).";
+        };
+        sources = lib.mkOption {
+          type = lib.types.listOf nameType;
+          default = [ ];
+          example = [ "sys-gui" ];
+          description = "Guests that may start programs besides dom0 (the GUI domain); dom0's policy has to let their `app` calls through.";
         };
       };
     };
@@ -522,6 +571,16 @@ in
         default = 10000000000;
         description = "Most bytes one copy may carry (dom0's `nox-copy --max` raises it per call).";
       };
+      handlers = lib.mkOption {
+        type = lib.types.attrsOf lib.types.lines;
+        default = { };
+        description = ''
+          dom0's own services, the target `host` (`nox-rpc <service> host` in a
+          guest; the GUI domain's fixed verbs, dom0/gui-domain.nix): shell code
+          per service as in guest.handlers, run as `host.user`, `$source` the
+          calling guest. Only reached through the policy (target `host`).
+        '';
+      };
     };
   };
 
@@ -584,15 +643,41 @@ in
         noxCopy
       ];
 
-      systemd.services.nox-rpcd = {
-        description = "nox-rpc broker (policy, pipes between guests)";
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          ExecStart = "${exe "nox-rpcd"} --config ${rpcdConfig}";
-          User = cfg.host.user;
-          RuntimeDirectory = "nox-rpcd";
-          Restart = "always";
-          RestartSec = 2;
+      systemd = {
+        services = {
+          nox-rpcd = {
+            description = "nox-rpc broker (policy, pipes between guests)";
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              ExecStart = "${exe "nox-rpcd"} --config ${rpcdConfig}";
+              User = cfg.host.user;
+              RuntimeDirectory = "nox-rpcd";
+              Restart = "always";
+              RestartSec = 2;
+            };
+          };
+          "nox-rpc-host@" = lib.mkIf (cfg.host.handlers != { }) {
+            description = "nox-rpc call to dom0 (one connection)";
+            environment.XDG_RUNTIME_DIR = "/run/user/${lib.head (lib.splitString ":" cfg.host.owner)}";
+            serviceConfig = {
+              ExecStart = dispatchFor "nox-rpc-host" cfg.host.handlers;
+              User = cfg.host.user;
+              StandardInput = "socket";
+              StandardOutput = "socket";
+              StandardError = "journal";
+            };
+          };
+        };
+        # dom0's own services (host.handlers), reached only through nox-rpcd
+        sockets.nox-rpc-host = lib.mkIf (cfg.host.handlers != { }) {
+          description = "nox-rpc calls to dom0 (target host, through nox-rpcd)";
+          wantedBy = [ "sockets.target" ];
+          socketConfig = {
+            ListenStream = "/run/nox-rpc-host.sock";
+            Accept = true;
+            SocketUser = cfg.host.user;
+            SocketMode = "0600";
+          };
         };
       };
     })

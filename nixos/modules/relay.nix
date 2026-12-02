@@ -104,6 +104,44 @@ in
     }
     // rulesOpts;
 
+    # GUI domain (registry `guivm`): a second vchan straight between two
+    # guests (an app VM's wprsd and sys-gui's wprsc), not through dom0. A
+    # guest cannot look up another domain's id: dom0 writes it to a key
+    # the guest may only read (dom0/gui-domain.nix); the relay starts over
+    # when it changes (the peer restarted)
+    peers = lib.mkOption {
+      default = { };
+      description = "Relays to other guests, one unit `nox-relay-<name>` each.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            role = lib.mkOption {
+              type = lib.types.enum [
+                "server"
+                "client"
+              ];
+              description = "server: offers the vchan below its own /local/domain/<id>; client: connects to the peer's.";
+            };
+            peerKey = lib.mkOption {
+              type = lib.types.str;
+              example = "nox-gui/peer";
+              description = "Xenstore key (relative: below the own /local/domain/<id>) holding the peer's domain id, written by dom0.";
+            };
+            path = lib.mkOption {
+              type = lib.types.str;
+              example = "data/nox-relay-gui";
+              description = "Xenstore path of the vchan, relative to the server's /local/domain/<id>.";
+            };
+          }
+          // rulesOpts;
+        }
+      );
+    };
+    xenPackage = lib.mkOption {
+      type = lib.types.package;
+      description = "Xen tools providing `xenstore-read` (only for `peers`).";
+    };
+
     host = {
       enable = lib.mkEnableOption "the dom0 side of nox-relay";
       xenPackage = lib.mkOption {
@@ -158,6 +196,66 @@ in
         };
         unitConfig.StartLimitIntervalSec = 0;
       };
+    })
+
+    (lib.mkIf (cfg.peers != { }) {
+      boot.kernelModules = [
+        "xen-gntdev"
+        "xen-gntalloc"
+        "xen-evtchn"
+      ];
+      systemd.services = lib.mapAttrs' (
+        name: p:
+        lib.nameValuePair "nox-relay-${name}" {
+          description = "nox-relay ${name} (${p.role}, peer from xenstore ${p.peerKey})";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "systemd-modules-load.service" ];
+          path = [ cfg.xenPackage ];
+          script = ''
+            key=${lib.escapeShellArg p.peerKey}
+            # Watched, not polled: every fork costs a guest with many peers
+            # (sys-gui, sys-audio: one unit per VM, 2026-11-30). The watch (an
+            # absolute path) runs before the first read, so no change is
+            # missed; its first event comes at once
+            home="/local/domain/$(xenstore-read domid)"
+            coproc watch { exec xenstore-watch "$home/$key" 2>/dev/null; }
+            # (as fd 3: a coproc's own descriptors don't reach the subshell below)
+            exec 3<&"''${watch[0]}"
+            wait_change() { read -r _ <&3 || sleep 5; }
+            until peer="$(xenstore-read "$key" 2>/dev/null)" && [[ "$peer" =~ ^[0-9]+$ ]]; do
+              wait_change
+            done
+            ${exe} --role ${p.role} --peer "$peer" \
+              --path ${
+                if p.role == "server" then
+                  lib.escapeShellArg p.path
+                else
+                  "\"/local/domain/$peer/\"${lib.escapeShellArg p.path}"
+              } \
+              --config ${configFile name p} &
+            pid=$!
+            # A new peer id (the peer restarted): start over with it. A guest
+            # may not read the peer's xenstore directory, so a hard-killed
+            # peer is only noticed here
+            (
+              while true; do
+                wait_change
+                # (a failed read is no new id)
+                if now="$(xenstore-read "$key" 2>/dev/null)" && [ "$now" != "$peer" ]; then
+                  break
+                fi
+              done
+              kill "$pid" 2>/dev/null
+            ) &
+            wait "$pid"
+          '';
+          serviceConfig = {
+            Restart = "always";
+            RestartSec = 1;
+          };
+          unitConfig.StartLimitIntervalSec = 0;
+        }
+      ) cfg.peers;
     })
 
     (lib.mkIf cfg.host.enable {

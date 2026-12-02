@@ -514,7 +514,7 @@ let
     );
 in
 {
-  config = lib.mkIf (config.nox.desktop.compositor == "niri") {
+  config = lib.mkIf (config.nox.desktop.enable && config.nox.desktop.compositor == "niri") {
     programs.niri.enable = true;
     environment.etc."niri/config.kdl".source = niriConfig;
 

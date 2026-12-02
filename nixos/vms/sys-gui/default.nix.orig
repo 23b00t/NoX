@@ -1,0 +1,470 @@
+# sys-gui: the GUI domain, compromise variant (Qubes "sys-gui" with dom0
+# keeping the GPU; test phase, nox.gui.domain = "sys-gui"). The whole
+# desktop runs here: NoX's desktop modules (niri, waybar, swaync, rofi,
+# wpaperd, swaylock, login windows) with dom0's nox.desktop settings
+# (dom0/gui-domain.nix hands them over), and every VM's windows:
+#
+#   app VM wprsd ──vchan (relay.nix `peers`, pages granted to sys-gui)──▶
+#   sys-gui wprsc ──▶ niri (nested, software rendering) ──▶ sys-gui wprsd
+#   ──vchan (the usual relay)──▶ dom0 wprsc in cage, full screen, GPU
+#
+# So dom0 only parses sys-gui's stream, never an app VM's; a hole in wprsc
+# reached by an app VM lands here, in a domain without network or user
+# data. dom0 starts the desktop (`sys-gui-desktop`, nox-gui-session) and
+# shows it; niri's keys are the same as in dom0 (Mod = Super, also nested).
+#
+# What the desktop asks of dom0 goes through fixed verbs (nox-rpc target
+# `host`, dom0/gui-domain.nix), behind commands of the same name, so
+# desktop/* stays as in dom0: `nox run|mic`, `wpctl` (the binds' volume
+# and mic calls), `brightnessctl`. dom0's battery, backlight, temperature,
+# volume and domain load come as xenstore keys (/run/xen-stats here).
+{
+  config,
+  lib,
+  pkgs,
+  vmRegistry,
+  ...
+}:
+let
+  clients = builtins.filter (vm: (vm.guivm or null) == "sys-gui") vmRegistry.vms;
+  names = map (vm: vm.name) clients;
+  theme = import ../../desktop/theme.nix {
+    inherit lib;
+    inherit (vmRegistry) theme;
+  };
+  rpc = "${config.services.nox-rpc.package}/bin/nox-rpc";
+  notify = "${pkgs.libnotify}/bin/notify-send";
+  # host <service> <verb>: a verb of dom0 (dom0/gui-domain.nix)
+  host = pkgs.writeShellScript "gui-host" ''
+    printf '%s\n' "$2" | ${rpc} "$1" host
+  '';
+
+  # VM name or short name -> name (as dom0's nox run)
+  vmCases = lib.concatMapStrings (
+    vm:
+    "    ${vm.name}${
+          lib.optionalString ((vm.short or null) != null && vm.short != vm.name) "|${vm.short}"
+        }) vm=${vm.name} ;;\n"
+  ) clients;
+
+  # `gui-run <vm> <command> [args]`: start a program in a VM (nox-rpc `app`
+  # through dom0's broker; its policy allows sys-gui, the VM's handler takes
+  # sys-gui like dom0), once its wprsc here is connected: an app that comes
+  # before it gets no output and ends ("no monitors"). NOX_APP_TOKEN as with
+  # dom0's vm-gui (login windows: started once)
+  guiRun = pkgs.writeShellScriptBin "gui-run" ''
+    set -u
+    if [ $# -lt 2 ]; then
+      echo "usage: gui-run <vm> <command> [args...]" >&2
+      exit 2
+    fi
+    case "$1" in
+    ${vmCases}
+      *)
+        echo "gui-run: $1 is not shown here" >&2
+        ${notify} "nox run: $1" "not shown in sys-gui" || true
+        exit 2
+        ;;
+    esac
+    shift
+    # Not running: dom0 starts it (gui-start), its boot takes longer
+    tries=120
+    case "$(${host} gui-start "$vm" 2>/dev/null)" in
+      started)
+        tries=360
+        # As dom0's nox run (crates/nox-cli run.rs)
+        ${notify} "Starting VM: $vm" "Please wait..." || true
+        ;;
+      running) ;;
+      *) ${notify} "nox run: $vm" "dom0 did not start $vm" || true ;;
+    esac
+    # Connected: wprsc-<vm> made its control socket 2 s ago and still runs
+    # (it ends at once without its VM; the socket goes with the unit)
+    ctrl="/run/user/$(id -u)/wprsc/$vm/ctrl.sock"
+    for _ in $(seq "$tries"); do
+      if [ -S "$ctrl" ] && [ $(($(date +%s) - $(stat -c %Y "$ctrl" 2>/dev/null || date +%s))) -ge 2 ]; then
+        break
+      fi
+      sleep 0.5
+    done
+    token="''${NOX_APP_TOKEN:-}"
+    [[ "$token" =~ ^[0-9a-f]{8,32}$ ]] ||
+      token="$(${pkgs.coreutils}/bin/od -An -N8 -tx1 /dev/urandom | ${pkgs.coreutils}/bin/tr -d ' \n')"
+    answer=""
+    # The VM may still boot (no answer yet): try again with the same token
+    for _ in $(seq 60); do
+      answer="$(printf '%s\0' env "NOX_APP_TOKEN=$token" "XCURSOR_SIZE=${toString theme.cursor.size}" "$@" | ${rpc} app "$vm" 2>&1)" || true
+      [ -n "$answer" ] && break
+      sleep 1
+    done
+    echo "$answer"
+    if [[ "$answer" != ok* ]]; then
+      ${notify} "nox run: $vm" "''${answer:-no answer}" || true
+      exit 1
+    fi
+  '';
+
+  # The commands desktop/* calls in dom0, here as dom0's verbs
+  nox = pkgs.writeShellScriptBin "nox" ''
+    case "''${1:-}" in
+      run)
+        shift
+        exec ${guiRun}/bin/gui-run "$@"
+        ;;
+      mic)
+        exec ${host} gui-mic "''${2:-status}"
+        ;;
+      *)
+        echo "nox in sys-gui knows only run and mic; everything else in dom0 (Ctrl+Alt+F2)" >&2
+        exit 2
+        ;;
+    esac
+  '';
+  wpctl = pkgs.writeShellScriptBin "wpctl" ''
+    case "$*" in
+      "set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+") verb=volume-up ;;
+      "set-volume @DEFAULT_AUDIO_SINK@ 5%-") verb=volume-down ;;
+      "set-mute @DEFAULT_AUDIO_SINK@ toggle") verb=mute ;;
+      "set-mute @DEFAULT_AUDIO_SOURCE@ toggle") verb=mic-mute ;;
+      "set-volume -l 1 @DEFAULT_AUDIO_SOURCE@ 5%+") verb=mic-up ;;
+      "set-volume @DEFAULT_AUDIO_SOURCE@ 5%-") verb=mic-down ;;
+      *)
+        echo "wpctl in sys-gui: only the desktop's volume and mic calls (dom0's PipeWire)" >&2
+        exit 2
+        ;;
+    esac
+    exec ${host} gui-audio "$verb" >/dev/null
+  '';
+  brightnessctl = pkgs.writeShellScriptBin "brightnessctl" ''
+    # The desktop's calls: `-e4 -n2 set 5%+`, `set +5%`, `set 5%-`
+    last="''${!#}"
+    case "$last" in
+      *+*) verb=up ;;
+      *-) verb=down ;;
+      *)
+        echo "brightnessctl in sys-gui: only up and down (dom0's backlight)" >&2
+        exit 2
+        ;;
+    esac
+    exec ${host} gui-backlight "$verb" >/dev/null
+  '';
+
+  # Lock screen: swaylock's password goes to dom0 (gui-unlock), which checks
+  # it against its user; no password hash in this domain
+  unlock = pkgs.writeShellScript "gui-unlock" ''
+    [ "$(${pkgs.coreutils}/bin/head -c 512 | ${rpc} gui-unlock host 2>/dev/null)" = ok ]
+  '';
+
+  # In niri (spawn-at-startup): the wprsc of the VMs get niri's socket under
+  # a fixed name (their sandbox hides /run/user, a unit binds only this path
+  # in; niri picks wayland-<n> itself)
+  sessionStart = pkgs.writeShellScript "sys-gui-session" ''
+    case "$WAYLAND_DISPLAY" in
+      /*) wayland="$WAYLAND_DISPLAY" ;;
+      *) wayland="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ;;
+    esac
+    ln -sfn "$wayland" "$XDG_RUNTIME_DIR/sys-gui-wayland"
+    systemctl --user import-environment WAYLAND_DISPLAY NIRI_SOCKET XDG_CURRENT_DESKTOP
+    exec systemctl --user start sys-gui-clients.target
+  '';
+
+  # Started by dom0 (nox-gui-session): niri in sys-gui's wprsd. Not as
+  # niri-session: `niri --session` drops WAYLAND_DISPLAY and looks for a GPU
+  # (2026-11-29). Its session units (waybar, swaync, wpaperd) come with
+  # sys-gui-clients.target instead of graphical-session.target. DISPLAY is
+  # wprsd's Xwayland: unset, so X11 apps in here would not bypass niri
+  desktop = pkgs.writeShellScriptBin "sys-gui-desktop" ''
+    unset DISPLAY
+    systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY NIRI_SOCKET
+    export XDG_CURRENT_DESKTOP=niri
+    ${config.programs.niri.package}/bin/niri -c /etc/niri/config.kdl || true
+    systemctl --user stop sys-gui-clients.target ${lib.concatStringsSep " " sessionUnits}
+  '';
+  sessionUnits = [
+    "waybar.service"
+    "swaync.service"
+    "wpaperd.service"
+  ];
+
+  # Questions of dom0's policy (dom0/gui-domain.nix askInGui): the rofi dialog
+  # of dom0 (dom0/ask.nix) here
+  ask = import ../../dom0/ask.nix { inherit pkgs theme; };
+
+  owner = "1000:100";
+  grantsOf = vm: vm.wprsSharedMemory or true;
+in
+{
+  imports = [
+    ../modules/net-config.nix
+    ../modules/common-config.nix
+    ../../desktop
+    ../../development
+    # The VMs' notifications and tray apps (their bus over the gui peers)
+    ../../modules/dbus-proxy.nix
+  ];
+  # dom0's boot splash
+  # dom0's boot splash; GTK/Qt theme and foot come from the VM modules
+  # (common-config, wprs.nix) as in every VM
+  disabledModules = [
+    ../../desktop/plymouth.nix
+    ../../desktop/gtk-qt.nix
+    ../../desktop/foot.nix
+  ];
+
+  options.nox.desktopEntries = lib.mkOption {
+    type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
+    default = { };
+    description = "Launcher entries as in dom0 (dom0/tools/desktop-entries.nix): dom0 hands over its own (without the image domains, dom0/gui-domain.nix), foot.nix adds its hidden ones.";
+  };
+
+  config = {
+    networking.hostName = "sys-gui-vm";
+
+    microvm = {
+      hypervisor = "xen";
+      # niri, llvmpipe, waybar and one wprsc per VM; grows on demand
+      mem = 2048;
+      hotplugMem = 2048;
+      hotpluggedMem = 0;
+      vcpu = 4;
+    };
+
+    nox.desktop = {
+      enable = true;
+      waybar.hostStatus = true;
+      # The keys as in dom0: Super, also while nested in dom0's cage
+      niri.settings.input = {
+        "mod-key" = "Super";
+        "mod-key-nested" = "Super";
+      };
+      niri.settings._children = [
+        { "spawn-at-startup"._args = [ "${sessionStart}" ]; }
+      ];
+    };
+
+    services = {
+      net-config = {
+        enable = true;
+        index = 22;
+      };
+      common-config = {
+        enable = true;
+        withDefaultPkgs = false;
+      };
+
+      # One vchan per VM: connects to the VM's offer (its nox-relay-gui),
+      # the id from dom0 (nox-gui/<vm>)
+      nox-relay.peers = lib.listToAttrs (
+        map (
+          vm:
+          lib.nameValuePair "gui-${vm.name}" {
+            role = "client";
+            peerKey = "nox-gui/${vm.name}";
+            path = "data/nox-relay-gui";
+            listen.wprs = {
+              path = "/run/nox-relay/${vm.name}-wprs.sock";
+              inherit owner;
+            };
+            grants = lib.mkIf (grantsOf vm) {
+              path = "/run/nox-relay/${vm.name}-grants.sock";
+              inherit owner;
+            };
+            serve = lib.optionalAttrs (vm.enableHostDbusForward or true) {
+              dbus = "/run/user/1000/vm-session-bus.sock";
+            };
+          }
+        ) clients
+      );
+      # (also set by vchan-relay.nix: sys-gui plays to sys-audio)
+      nox-relay.xenPackage = lib.mkDefault config.microvm.xen.package;
+
+      nox-rpc.guest.handlers = {
+        # dom0's policy questions: args NUL-separated, answer allow|deny
+        gui-ask = ''
+          if [ "$source" != dom0 ]; then
+            echo "error: only dom0"
+            exit 1
+          fi
+          args=()
+          while IFS= read -r -d "" a; do
+            args+=("$a")
+          done
+          if ${ask} "''${args[@]}"; then echo allow; else echo deny; fi
+        '';
+        # After a VM's (re)start (dom0's nox start|restart): its tray apps or
+        # login windows, run in the session (niri's environment)
+        gui-autostart = ''
+          if [ "$source" != dom0 ]; then
+            echo "error: only dom0"
+            exit 1
+          fi
+          read -r tool vm || exit 1
+          case "$tool" in vm-tray | vm-autostart) ;; *) echo "error: unknown tool"; exit 1 ;; esac
+          case " ${lib.concatStringsSep " " names} " in *" $vm "*) ;; *) echo "error: unknown vm"; exit 1 ;; esac
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemd-run --user --collect --quiet -- "/run/current-system/sw/bin/$tool" "$vm" && echo ok
+        '';
+      };
+    };
+
+    # Software rendering (no GPU): Mesa's llvmpipe for niri
+    hardware.graphics.enable = true;
+    # wprs.nix and programs.niri (graphical-desktop) both only default it
+    services.pipewire.alsa.enable = false;
+
+    # The lock screen asks dom0 (gui-unlock)
+    security.pam.services.swaylock.text = ''
+      auth required pam_exec.so expose_authtok quiet ${unlock}
+      account required pam_permit.so
+      password required pam_deny.so
+      session required pam_permit.so
+    '';
+
+    environment.systemPackages = [
+      desktop
+      guiRun
+      (lib.hiPrio nox)
+      # The clipboard store between the VMs (Mod+Alt+C/V, the pickers); "dom0"
+      # in its rules is this domain
+      (import ../../dom0/tools/vm-clip.nix {
+        inherit lib pkgs vmRegistry;
+        inherit rpc;
+      })
+      (lib.hiPrio wpctl)
+      (lib.hiPrio brightnessctl)
+      (import ../../dom0/tools/explorer.nix {
+        inherit pkgs;
+        vmRegistry = vmRegistry // {
+          vmHasFeature = f: builtins.filter (vm: builtins.elem vm.name names) (vmRegistry.vmHasFeature f);
+        };
+      })
+    ]
+    # dom0's launcher entries (Exec: nox run <vm> …, the nox above)
+    ++ lib.mapAttrsToList (
+      id: e:
+      (if e.noDisplay or false then lib.hiPrio else lib.id) (
+        pkgs.makeDesktopItem (
+          {
+            name = id;
+            desktopName = e.name;
+            inherit (e) exec;
+            terminal = e.terminal or false;
+            type = e.type or "Application";
+            noDisplay = e.noDisplay or false;
+          }
+          // lib.optionalAttrs (e ? genericName) { inherit (e) genericName; }
+          // lib.optionalAttrs ((e.icon or null) != null) { icon = toString e.icon; }
+          // lib.optionalAttrs ((e.categories or [ ]) != [ ]) { inherit (e) categories; }
+          // lib.optionalAttrs ((e.mimeType or [ ]) != [ ]) { mimeTypes = e.mimeType; }
+        )
+      )
+    ) config.nox.desktopEntries;
+
+    systemd = {
+      tmpfiles.rules = [
+        "d /run/nox-relay 0755 root root -"
+        "d /run/xen-stats 0755 root root -"
+      ];
+
+      # dom0's status keys (dom0/gui-domain.nix) as waybar's files
+      services.nox-gui-status = {
+        description = "dom0's status for waybar (xenstore nox-gui/s-*)";
+        wantedBy = [ "multi-user.target" ];
+        path = [
+          config.microvm.xen.package
+          pkgs.coreutils
+        ];
+        # Watched, not polled (forks are dear here): one read per changed key
+        script = ''
+          home="/local/domain/$(xenstore-read domid)"
+          store() {
+            local k="''${1##*/s-}" v
+            # -R: the value as written (otherwise non-ASCII comes \xNN-escaped)
+            v="$(xenstore-read -R "$1" 2>/dev/null)" || return 0
+            printf '%s\n' "$v" >"/run/xen-stats/$k.tmp" && mv "/run/xen-stats/$k.tmp" "/run/xen-stats/$k"
+          }
+          # The watch first (no change missed), then what is there already
+          coproc watch { exec xenstore-watch "$home/nox-gui" 2>/dev/null; }
+          for n in $(xenstore-list "$home/nox-gui" 2>/dev/null); do
+            case "$n" in s-*) store "$home/nox-gui/$n" ;; esac
+          done
+          while read -r path <&"''${watch[0]}"; do
+            case "$path" in */nox-gui/s-*) store "$path" ;; esac
+          done
+          sleep 5
+        '';
+        serviceConfig = {
+          Restart = "always";
+          RestartSec = 2;
+        };
+      };
+
+      user.targets.sys-gui-clients = {
+        description = "The session in sys-gui's niri: wprsc of the VMs, waybar, swaync, wpaperd";
+        wants = sessionUnits;
+      };
+
+      # One wprsc per VM in niri, always connected: an app the VM starts
+      # (gui-run, dom0's nox run) shows at once. Ends when the VM's side
+      # goes away; starts over (the socket comes back with the relay)
+      # No GPU: GTK 4 (swaync) draws with cairo instead of failing Vulkan/GL first
+      user.services = {
+        swaync.environment.GSK_RENDERER = "cairo";
+      }
+      // lib.listToAttrs (
+        map (
+          vm:
+          lib.nameValuePair "wprsc-${vm.name}" {
+            description = "wprsc for ${vm.name}";
+            wantedBy = [ "sys-gui-clients.target" ];
+            partOf = [ "sys-gui-clients.target" ];
+            script = ''
+              sock=/run/nox-relay/${vm.name}-wprs.sock
+              # (seldom: one fork per VM that is not up yet)
+              until [ -S "$sock" ]; do sleep 10; done
+              grants=/run/nox-relay/${vm.name}-grants.sock
+              grantArg=()
+              [ -S "$grants" ] && grantArg=(--xen-grant-socket="$grants")
+              exec ${pkgs.wprs}/bin/wprsc --socket="$sock" \
+                --control-socket="$XDG_RUNTIME_DIR/wprsc/${vm.name}/ctrl.sock" \
+                --title-prefix="[${vm.name}] " --app-id-prefix="[${vm.name}] " \
+                --deny-fullscreen true "''${grantArg[@]}"
+            '';
+            environment = {
+              # %t: the user's runtime dir (sessionStart's link)
+              WAYLAND_DISPLAY = "%t/sys-gui-wayland";
+              XCURSOR_THEME = theme.cursor.name;
+              XCURSOR_SIZE = toString theme.cursor.size;
+            };
+            serviceConfig = {
+              Restart = "always";
+              RestartSec = 2;
+              # wprsc parses what the VM sends: as in dom0 (tools/vm-gui.nix),
+              # the cheap part of the sandbox
+              RuntimeDirectory = "wprsc/${vm.name}";
+              # ProtectHome hides /run/user: only niri's socket and the own
+              # runtime dir come in (the relay sockets live in /run/nox-relay)
+              BindReadOnlyPaths = "%t/sys-gui-wayland";
+              BindPaths = "%t/wprsc/${vm.name}";
+              PrivateUsers = true;
+              NoNewPrivileges = true;
+              PrivateNetwork = true;
+              RestrictAddressFamilies = "AF_UNIX";
+              ProtectSystem = "strict";
+              ProtectHome = "tmpfs";
+              PrivateTmp = true;
+              CapabilityBoundingSet = "";
+              SystemCallArchitectures = "native";
+              LockPersonality = true;
+              MemoryDenyWriteExecute = true;
+              MemoryMax = "1G";
+            };
+            unitConfig.StartLimitIntervalSec = 0;
+          }
+        ) clients
+      );
+    };
+
+    system.stateVersion = "26.05";
+  };
+}

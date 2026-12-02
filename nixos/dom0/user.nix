@@ -20,7 +20,9 @@ in
     };
     nix.settings.trusted-users = [ user ];
 
-    services.displayManager = {
+    # With the GUI domain (nox.gui.domain) dom0 logs in to cage instead
+    # (dom0/gui-domain.nix)
+    services.displayManager = lib.mkIf config.nox.desktop.enable {
       autoLogin = {
         enable = lib.mkDefault true;
         user = lib.mkDefault user;

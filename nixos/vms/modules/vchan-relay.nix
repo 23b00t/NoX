@@ -33,6 +33,13 @@ let
   # Screen sharing (registry `screenShare`, screencast.nix): the portal asks
   # dom0 over `screencast`; the apps use the VM's own session bus
   screenShare = wprs && (vm.screenShare or false);
+  # Windows shown by the GUI domain (registry `guivm`): wprs and its grants
+  # go to sys-gui over a vchan of their own (relay.nix `peers`), dom0's
+  # relay no longer serves them
+  guiDomain = wprs && (vm.guivm or null) == "sys-gui";
+  # Sound taken by the audio domain (registry `audiovm`): pulse and the
+  # microphone go to sys-audio over a vchan of their own (peers.audio)
+  audioDomain = wprs && (vm.audiovm or null) == "sys-audio";
   ssh = config.services.openssh.enable;
   sshSocket = "/run/sshd-vchan.sock";
   # The fleet's theme: dark/light and the cursor of apps over RPC
@@ -75,19 +82,19 @@ in
                 inherit owner;
               };
             }
-            // lib.optionalAttrs dbus {
+            // lib.optionalAttrs (dbus && !guiDomain) {
               dbus = {
                 path = "/tmp/ssh_dbus.sock";
                 inherit owner;
               };
             }
-            // lib.optionalAttrs wprs {
+            // lib.optionalAttrs (wprs && !audioDomain) {
               pulse = {
                 path = "/tmp/wprs-pulse";
                 inherit owner;
               };
             }
-            // lib.optionalAttrs microphone {
+            // lib.optionalAttrs (microphone && !audioDomain) {
               pulse-mic = {
                 path = "/tmp/wprs-pulse-mic";
                 inherit owner;
@@ -100,11 +107,11 @@ in
               };
             };
           serve =
-            lib.optionalAttrs wprs { wprs = "/run/user/1000/wprs.sock"; }
+            lib.optionalAttrs (wprs && !guiDomain) { wprs = "/run/user/1000/wprs.sock"; }
             // lib.optionalAttrs ssh { ssh = sshSocket; };
           # wprsd gets pages granted read-only to dom0 here (nox-relay
           # grants.rs), never /dev/xen/gntalloc itself
-          grants = lib.mkIf wprsGrants {
+          grants = lib.mkIf (wprsGrants && !guiDomain) {
             path = "/run/wprs-grants.sock";
             inherit owner;
           };
@@ -118,6 +125,55 @@ in
 
         # wprsd has to run without an SSH login (GUI over vchan)
         users.users.user.linger = lib.mkIf wprs true;
+      }
+
+      {
+        services = {
+          # GUI domain: sys-gui's wprsc reaches wprsd here; pages granted
+          # read-only to sys-gui. dom0 writes sys-gui's domain id to
+          # nox-gui/peer (dom0/gui-domain.nix)
+          nox-relay = {
+            peers.gui = lib.mkIf guiDomain {
+              role = "server";
+              peerKey = "nox-gui/peer";
+              path = "data/nox-relay-gui";
+              serve.wprs = "/run/user/1000/wprs.sock";
+              # Notifications and tray (dbus-proxy.nix) go to sys-gui's session bus
+              listen = lib.optionalAttrs dbus {
+                dbus = {
+                  path = "/tmp/ssh_dbus.sock";
+                  inherit owner;
+                };
+              };
+              grants = lib.mkIf wprsGrants {
+                path = "/run/wprs-grants.sock";
+                inherit owner;
+              };
+            };
+            # Audio domain: the VM's pulse tunnels (vms/modules/wprs.nix) reach
+            # sys-audio's pulse servers; dom0 writes sys-audio's id to
+            # nox-audio/peer (dom0/audio-domain.nix)
+            peers.audio = lib.mkIf audioDomain {
+              role = "server";
+              peerKey = "nox-audio/peer";
+              path = "data/nox-relay-audio";
+              listen = {
+                pulse = {
+                  path = "/tmp/wprs-pulse";
+                  inherit owner;
+                };
+              }
+              // lib.optionalAttrs microphone {
+                pulse-mic = {
+                  path = "/tmp/wprs-pulse-mic";
+                  inherit owner;
+                };
+              };
+            };
+            xenPackage = lib.mkIf (guiDomain || audioDomain) config.microvm.xen.package;
+          };
+          nox-rpc.guest.apps.sources = lib.mkIf guiDomain [ "sys-gui" ];
+        };
       }
 
       (lib.mkIf ssh {
@@ -239,17 +295,29 @@ in
               esac
             '';
 
-            clip = lib.mkIf wprs ''
-              if [ "$source" != dom0 ]; then
-                echo "error: only dom0"
-                exit 1
-              fi
-              IFS= read -r action || exit 1
-              case "$action" in
-                get | set) exec /run/current-system/sw/bin/vm-clip-helper "$action" ;;
-                *) echo "error: clip get|set"; exit 1 ;;
-              esac
-            '';
+            clip = lib.mkIf wprs (
+              # (the GUI domain holds the clipboard store when it shows the VM)
+              (
+                if guiDomain then
+                  ''
+                    case "$source" in dom0 | sys-gui) ;; *) echo "error: only dom0 or sys-gui"; exit 1 ;; esac
+                  ''
+                else
+                  ''
+                    if [ "$source" != dom0 ]; then
+                      echo "error: only dom0"
+                      exit 1
+                    fi
+                  ''
+              )
+              + ''
+                IFS= read -r action || exit 1
+                case "$action" in
+                  get | set) exec /run/current-system/sw/bin/vm-clip-helper "$action" ;;
+                  *) echo "error: clip get|set"; exit 1 ;;
+                esac
+              ''
+            );
           };
           apps = lib.mkIf wprs {
             enable = true;

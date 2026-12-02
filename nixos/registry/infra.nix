@@ -72,6 +72,43 @@ let
       githubAgent = false;
       dbus = false;
     };
+    # GUI domain (Qubes sys-gui, compromise variant, test phase;
+    # nox.gui.domain = "sys-gui" enables it): the desktop (niri, waybar, …)
+    # with the wprsc of every VM, software rendering; dom0 keeps the GPU and
+    # shows it full screen (dom0/gui-domain.nix). No network, no user data
+    sys-gui = {
+      index = 22;
+      # before the session: dom0 shows nothing else
+      autostart = true;
+      short = "sg";
+      label = "sys";
+      # It sees every window of its VMs: built by the sys builder only
+      storeGroup = "sys";
+      uplink = null;
+      disposable = true;
+      githubAgent = false;
+      dbus = false;
+      clipboard = "deny";
+      copy = noCopy;
+    };
+    # Audio domain (Qubes sys-audio, test phase; nox.audio.domain = "sys-audio"
+    # or "sys-audio-pci" enables it): the VMs' pulse servers, mixing and
+    # the microphone; one stream to dom0, or the sound card itself (-pci).
+    # No network, no user data
+    sys-audio = {
+      index = 24;
+      short = "sa";
+      label = "sys";
+      storeGroup = "sys";
+      uplink = null;
+      disposable = true;
+      # its own recording comes from dom0 (sys-audio: while `nox mic on`)
+      microphone = true;
+      githubAgent = false;
+      dbus = false;
+      clipboard = "deny";
+      copy = noCopy;
+    };
     # Ad-hoc disposable (`nox disp`): empty on every start
     disp = {
       index = 31;
@@ -131,7 +168,10 @@ in
   options.nox.infra = lib.mapAttrs (name: _: {
     enable = lib.mkOption {
       type = lib.types.bool;
-      default = builtins.elem name core;
+      default =
+        builtins.elem name core
+        || (name == "sys-gui" && config.nox.gui.domain != "dom0")
+        || (name == "sys-audio" && config.nox.audio.domain != "dom0");
       description = "NoX's ${name} VM (module nixos/vms/${name}).";
     };
   }) vms;

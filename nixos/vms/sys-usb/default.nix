@@ -162,12 +162,17 @@ in
     # `<usb-helper command> [arg]`, answer on stdout, then `exit <rc>`;
     # `input eventN` streams the raw events, `bt-export` the tar (no status)
     nox-rpc.guest.handlers.usb = ''
-      if [ "$source" != dom0 ]; then
-        echo "error: only dom0"
-        exit 1
-      fi
       IFS= read -r line || exit 1
       read -ra args <<<"$line"
+      # sys-gui (nox.gui.domain = "sys-gui-gpu") runs the input proxy: it gets
+      # the input devices (the whitelist is checked there) and nothing else
+      case "$source:''${args[0]:-}" in
+        dom0:* | sys-gui:inputs | sys-gui:input) ;;
+        *)
+          echo "error: only dom0"
+          exit 1
+          ;;
+      esac
       case "''${args[0]:-}" in
         input)
           [[ "''${args[1]:-}" =~ ^event[0-9]+$ ]] || exit 2

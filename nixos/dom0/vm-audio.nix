@@ -20,6 +20,44 @@
 let
   inherit (config.services.pipewire) package;
 
+  # Each server keeps a device of its own in front of the default one, and
+  # every pulse stream goes to it (stream.rules; only pulse streams carry
+  # pulse.corked). Without it, when the default sink went away and came
+  # back (wireplumber restarting its ALSA monitor on a session change in
+  # dom0; sys-audio's tunnel to dom0 down at boot or while dom0's server
+  # restarts), every later tunnel stream failed 1 s after connecting ("No
+  # data") until the server was restarted (hp, 2026-12-01). The loopback's
+  # other end follows the default device and is passive: the sink only runs
+  # while a VM plays, the microphone only opens while a VM records
+  loopback = {
+    vm = {
+      target = "nox-vm-out";
+      module = ''
+        { name = libpipewire-module-loopback
+            args = {
+                node.description = "VMs"
+                audio.position = [ FL FR ]
+                capture.props = { node.name = "nox-vm-out" media.class = "Audio/Sink" }
+                playback.props = { node.name = "nox-vm-out.output" node.passive = true }
+            }
+        }
+      '';
+    };
+    mic = {
+      target = "nox-vm-in";
+      module = ''
+        { name = libpipewire-module-loopback
+            args = {
+                node.description = "VMs' microphone"
+                audio.position = [ FL FR ]
+                capture.props = { node.name = "nox-vm-in.input" node.passive = true }
+                playback.props = { node.name = "nox-vm-in" media.class = "Audio/Source" }
+            }
+        }
+      '';
+    };
+  };
+
   conf =
     name: quirk:
     pkgs.writeText "nox-pulse-${name}.conf" ''
@@ -37,6 +75,7 @@ let
           { name = libpipewire-module-client-node }
           { name = libpipewire-module-adapter }
           { name = libpipewire-module-metadata }
+          ${loopback.${name}.module}
           { name = libpipewire-module-protocol-pulse args = { } }
       ]
       pulse.properties = {
@@ -49,12 +88,24 @@ let
               actions = { quirks = [ ${quirk} ] }
           }
       ]
+      stream.rules = [
+          {   matches = [ { pulse.corked = "~.*" } ]
+              actions = { update-props = { target.object = "${loopback.${name}.target}" } }
+          }
+      ]
     '';
 
   service = name: description: quirk: {
     inherit description;
-    after = [ "pipewire.service" ];
-    wants = [ "pipewire.service" ];
+    # After wireplumber (the default device itself: see loopback above)
+    after = [
+      "pipewire.service"
+      "wireplumber.service"
+    ];
+    wants = [
+      "pipewire.service"
+      "wireplumber.service"
+    ];
     serviceConfig = {
       ExecStart = "${package}/bin/pipewire -c ${conf name quirk}";
       # the socket's directory, gone when the server stops
@@ -64,6 +115,15 @@ let
   };
 in
 {
+  # Off in sys-audio when dom0 keeps the sound card (it cancels the echo
+  # there, next to the hardware)
+  options.nox.audio.echoCancel = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    internal = true;
+    description = "Echo cancellation on the default source (where the sound card is).";
+  };
+
   config = lib.mkIf config.services.pipewire.enable {
     # Echo cancellation in dom0 (2026-11-24): with speakers the far end heard
     # itself. The apps' own WebRTC AEC sits in the VM behind two pulse
@@ -74,7 +134,7 @@ in
     # (priority.session above the ALSA nodes), so nox-pulse-mic and dom0
     # apps record from it. The capture stream is passive: the mic only
     # opens while someone records.
-    services.pipewire.extraConfig.pipewire."60-nox-echo-cancel" = {
+    services.pipewire.extraConfig.pipewire."60-nox-echo-cancel" = lib.mkIf config.nox.audio.echoCancel {
       "context.modules" = [
         {
           name = "libpipewire-module-echo-cancel";

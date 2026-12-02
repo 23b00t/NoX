@@ -185,32 +185,40 @@ in
 
   # For proper XDG desktop integration; the compositor's portal config
   # comes with its module (desktop/niri.nix)
-  xdg.portal = {
+  xdg.portal = lib.mkIf config.nox.desktop.enable {
     enable = true;
     extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
   };
 
   environment = {
-    systemPackages = with pkgs; [
-      wl-clipboard
-      wprs
+    # Without the desktop (GUI domain, nox.desktop.enable) dom0 keeps only
+    # what its shell, wprsc and the GUI domain's verbs need
+    systemPackages =
+      let
+        desktop = config.nox.desktop.enable;
+      in
+      with pkgs;
+      [
+        wl-clipboard
+        wprs
 
-      libnotify # Desktop notification library
-      wl-clip-persist # Keep Wayland clipboard even after programs close (avoids crashes)
-      xdg-utils # Collection of XDG desktop integration tools
-      desktop-file-utils # for updating desktop database
-
+        libnotify # Desktop notification library
+      ]
+      ++ lib.optional desktop wl-clip-persist # Keep Wayland clipboard even after programs close (avoids crashes)
+      ++ [
+        xdg-utils # Collection of XDG desktop integration tools
+        desktop-file-utils # for updating desktop database
+      ]
       # sddm
-      sddm-astronaut
-
-      # Hardware
-      brightnessctl # screen brightness control
-
+      ++ lib.optional desktop sddm-astronaut
+      ++ [
+        # Hardware
+        brightnessctl # screen brightness control
+      ]
       # Audio
-      pavucontrol
+      ++ lib.optional desktop pavucontrol
       # playerctl
-      fzf
-    ];
+      ++ [ fzf ];
 
     variables = {
       NIXOS_OZONE_WL = "1";
@@ -237,7 +245,7 @@ in
   };
 
   systemd = {
-    user.services.polkit-gnome-authentication-agent-1 = {
+    user.services.polkit-gnome-authentication-agent-1 = lib.mkIf config.nox.desktop.enable {
       description = "polkit-gnome-authentication-agent-1";
       wantedBy = [ "graphical-session.target" ];
       wants = [ "graphical-session.target" ];
@@ -331,7 +339,7 @@ in
     upower.enable = true;
     libinput.enable = true;
 
-    displayManager.sddm = {
+    displayManager.sddm = lib.mkIf config.nox.desktop.enable {
       enable = true;
       theme = "sddm-astronaut-theme";
       wayland = {

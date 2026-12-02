@@ -439,6 +439,26 @@ in
         description = "Domains that stay enabled in the minimal installation besides the fixed ones (nox-install: the Whonix-Gateway, whose image it downloads).";
       };
     };
+    audio.domain = mkOption {
+      type = types.enum [
+        "dom0"
+        "sys-audio"
+        "sys-audio-pci"
+      ];
+      default = "dom0";
+      example = lib.literalExpression ''if host == "xmg" then "sys-audio" else "dom0"'';
+      description = "Where the VMs' sound goes (Qubes audio domain; takes effect with the next boot). `dom0`: dom0's pulse servers take every VM's stream (dom0/vm-audio.nix). `sys-audio` (test phase): every VM plays to and records from the audio domain sys-audio (nox.infra.sys-audio, enabled by this) over a vchan of their own; sys-audio mixes and sends one stream to dom0, which keeps the sound card, its driver and echo cancellation, and parses only sys-audio's stream. `sys-audio-pci` (test phase, untested): the sound card (hardware: pciDevicePaths.audio) is passed to sys-audio, dom0 runs no sound server. `nox mic on|off` stays in dom0 in both. Image domains keep playing to dom0 (`sys-audio`) or have no sound (`sys-audio-pci`). Per machine: the value may depend on `host`.";
+    };
+    gui.domain = mkOption {
+      type = types.enum [
+        "dom0"
+        "sys-gui"
+        "sys-gui-gpu"
+      ];
+      default = "dom0";
+      example = lib.literalExpression ''if host == "hp" then "sys-gui" else "dom0"'';
+      description = "Where the desktop runs (Qubes GUI domain; takes effect with the next boot). `dom0`: dom0's niri shows every VM. `sys-gui` (test phase): the whole desktop (niri, waybar, swaync, rofi, lock screen, login windows) runs in the GUI domain sys-gui (nox.infra.sys-gui, enabled by this), which shows every VM's windows over a vchan of their own; dom0 keeps the GPU and only shows sys-gui full screen (cage), a dom0 shell is on VT2. Image domains are not shown there. `sys-gui-gpu` (prototype, untested on hardware): the same desktop in sys-gui as an HVM with the GPU that drives the panel (hardware: pciDevicePaths.gui; its VBIOS from dom0's ACPI table VFCT), niri on DRM; dom0 has no display (the GPU is hidden from it at boot), forwards its keyboard and touchpad to sys-gui, and its rescue is the sysmaint boot entry. Per machine: the value may depend on `host`.";
+    };
     theme = mkOption {
       type = import ../desktop/theme-type.nix { inherit lib; };
       default = { };

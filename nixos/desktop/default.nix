@@ -68,6 +68,12 @@ in
   ];
 
   options.nox.desktop = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = vmRegistry.guiDomain == "dom0";
+      defaultText = lib.literalExpression ''nox.gui.domain == "dom0"'';
+      description = "NoX's desktop (compositor, waybar, rofi, swaync, wpaperd, swaylock, GTK/Qt theme) on this system: dom0's by default, the GUI domain's with nox.gui.domain = \"sys-gui\" (then dom0 only shows sys-gui, dom0/gui-domain.nix, and its nox.desktop settings go to sys-gui). foot and plymouth stay.";
+    };
     compositor = lib.mkOption {
       type = lib.types.nullOr (lib.types.enum [ "niri" ]);
       default = "niri";
@@ -225,6 +231,19 @@ in
           );
       defaultText = lib.literalMD "one entry per trust label in use, from the registry and the theme";
       description = "Window colors per trust label, for the window rules of the compositor (desktop/niri.nix uses them; with nox.desktop.compositor = null the own config applies them). Each entry: `label`, `appId` (extended regex on the app id), `active` (#rrggbb: border and focus ring of the focused window), `inactiveBorder` and `inactiveRing` (#rrggbbaa).";
+    };
+    waybar.hostStatus = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      internal = true;
+      description = "waybar shows dom0's battery, backlight, volume, microphone and temperature from /run/xen-stats (the GUI domain, which gets them from dom0) instead of reading sysfs and PipeWire.";
+    };
+    waybar.hostBacklight = lib.mkOption {
+      type = lib.types.bool;
+      default = config.nox.desktop.waybar.hostStatus;
+      defaultText = lib.literalExpression "config.nox.desktop.waybar.hostStatus";
+      internal = true;
+      description = "With hostStatus: the backlight is dom0's too. Off: this system drives it (waybar's own backlight module; sys-gui-gpu).";
     };
     waybar.workspaces = lib.mkOption {
       type = lib.types.nullOr (

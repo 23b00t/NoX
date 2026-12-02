@@ -9,7 +9,9 @@
 #   usbDevices     USB inventory: name, vendorId, productId, policy
 #                  (host-allow | vm-reserved), defaultOwner, allowedOwners, …
 #   pciDeviceIds   { nic = [ "vendor:device" … ]; gpu; gpuAudio; } (vfio ids)
-#   pciDevicePaths { nic; usb; gpu; } (passed-through devices per kind)
+#   pciDevicePaths { nic; usb; gpu; audio; gui; } (passed-through devices per
+#                  kind; audio: nox.audio.domain = "sys-audio-pci"; gui: the
+#                  GPU with the panel, nox.gui.domain = "sys-gui-gpu")
 # }
 {
   lib,
@@ -156,11 +158,24 @@ let
       # nox.theme: the same on every machine (VMs share store images), so
       # dom0 and its VMs look alike
       inherit (noxFor [ ] null) theme;
+      # Where the desktop runs (nox.gui.domain): dom0 or sys-gui
+      guiDomain = (noxFor extra host).gui.domain;
+      # Where the VMs' sound goes (nox.audio.domain)
+      audioDomain = (noxFor extra host).audio.domain;
     };
 in
 {
   inherit forHostWith;
   forHost = forHostWith [ ];
-  # Every VM's definition (module, specialArgs, packages)
-  inherit ((import ./definitions.nix { inherit lib; }) (noxFor [ ] null)) definitions;
+  # Every VM's definition (module, specialArgs, packages); plus the VMs only
+  # some machine enables by a machine-dependent setting (sys-gui follows
+  # nox.gui.domain), from that machine
+  definitions =
+    let
+      defsFor = host: ((import ./definitions.nix { inherit lib; }) (noxFor [ ] host)).definitions;
+      all = defsFor null;
+    in
+    lib.foldl' (acc: host: acc // lib.filterAttrs (name: _: !(acc ? ${name})) (defsFor host)) all (
+      lib.attrNames machines
+    );
 }

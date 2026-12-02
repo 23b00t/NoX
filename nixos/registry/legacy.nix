@@ -77,6 +77,11 @@ let
       allowGitHubAgent = v.githubAgent;
       enableHostDbusForward = v.dbus;
       inherit (v) wprsSharedMemory microphone screenShare;
+      # The domain that shows the VM's windows (nox.gui.domain): absent = dom0
+      # (the modules' default); sys-gui itself always shows in dom0
+      guivm = if cfg.gui.domain == "dom0" || name == "sys-gui" then null else "sys-gui";
+      # The domain that takes its sound (nox.audio.domain): absent = dom0
+      audiovm = if cfg.audio.domain == "dom0" || name == "sys-audio" then null else "sys-audio";
       copy =
         if v.copy == null then
           null
