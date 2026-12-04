@@ -5,8 +5,9 @@
 #   <builder> <drv>" per line (no string context: listing them doesn't pull
 #   them in). <builder>: the builder VM that builds it (nox.storeGroups.<g>.builder)
 # - system.build.builderOutputs: what the (sys) builder builds for this
-#   machine, `system` (the toplevel) and `images/<dir>/<file>` of its own
-#   images; dom0-update copies the toplevel through Nix and the images as
+#   machine, `system` (the toplevel), `images/<dir>/<file>` of its own
+#   images and `drvs/<dir>/<file>`, the derivations of the group builders'
+#   images (kept from the GC for builder-build's signing); dom0-update copies the toplevel through Nix and the images as
 #   files with a signed manifest. Images of a group builder (nox.builders)
 #   are built there from the derivations dom0 hands over
 # - nox-image: list/missing/drvs (anyone), fetch (as the user, sudo for
@@ -415,6 +416,17 @@ in
         name = "images/${name}";
         path = i.image;
       }) ownImages
+      # The derivations of the group builders' images (etc/nox/images names
+      # them without context): referenced here, the out-link keeps them out
+      # of the GC, and builder-build can sign them after the build (a min-free
+      # GC during the build deleted one, 2026-12-02). Only the .drv file:
+      # a plain drvPath carries the deep context (all outputs of the whole
+      # build closure), the sys builder then built every group's toolchains
+      # and sources until its store overlay ran full (2026-12-04)
+      ++ lib.mapAttrsToList (name: i: {
+        name = "drvs/${name}";
+        path = builtins.unsafeDiscardOutputDependency i.image.drvPath;
+      }) (lib.filterAttrs (_: i: i.builder != "builder") byFile)
     );
 
     environment.systemPackages = [ noxImage ];
