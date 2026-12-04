@@ -319,6 +319,15 @@ let
         "$drv^*" \
         2>&1 1>&3 | ${pkgs.nix-output-monitor}/bin/nom --json >&2
     } 3>&1 )"
+    # Group images' .drv files are only referenced (builderOutputs drvs/):
+    # their group builder builds them, they have no output here
+    built_images=()
+    for d in "''${new_images[@]}"; do
+      if [ -e "$(${config.nix.package}/bin/nix-store -q --outputs "$d")" ]; then
+        built_images+=("$d")
+      fi
+    done
+    new_images=("''${built_images[@]}")
     timing "build (''${#new_images[@]} new store images)"
     # store-disk.nix runs mkfs.erofs under GNU time: "… 1:48.12elapsed …"
     for d in "''${new_images[@]}"; do
