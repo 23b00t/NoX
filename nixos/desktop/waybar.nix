@@ -87,6 +87,9 @@ in
           color: @main-fg;
           border-radius: ${toString theme.radiusInner}px;
           transition: background-color 0.2s ease, color 0.2s ease;
+          /* the GTK theme's button min-width is wider than one digit, and
+             waybar packs the label at the start: it would sit left */
+          min-width: 0;
         }
 
         #workspaces button.active,
