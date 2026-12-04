@@ -419,10 +419,13 @@ in
       # The derivations of the group builders' images (etc/nox/images names
       # them without context): referenced here, the out-link keeps them out
       # of the GC, and builder-build can sign them after the build (a min-free
-      # GC during the build deleted one, 2026-12-02)
+      # GC during the build deleted one, 2026-12-02). Only the .drv file:
+      # a plain drvPath carries the deep context (all outputs of the whole
+      # build closure), the sys builder then built every group's toolchains
+      # and sources until its store overlay ran full (2026-12-04)
       ++ lib.mapAttrsToList (name: i: {
         name = "drvs/${name}";
-        path = i.image.drvPath;
+        path = builtins.unsafeDiscardOutputDependency i.image.drvPath;
       }) (lib.filterAttrs (_: i: i.builder != "builder") byFile)
     );
 
