@@ -343,6 +343,37 @@ in
           SupplementaryGroups = [ "uinput" ];
           Restart = "always";
           RestartSec = 5;
+          # Sandbox: it turns sys-usb's events into
+          # dom0 input. Devices: /dev/uinput only; the rpc socket, the session
+          # bus (notify-send) and the allow list are read-only paths
+          ProtectSystem = "strict";
+          ProtectHome = "read-only";
+          PrivateTmp = true;
+          DevicePolicy = "closed";
+          DeviceAllow = [ "/dev/uinput rw" ];
+          PrivateNetwork = true;
+          RestrictAddressFamilies = [ "AF_UNIX" ];
+          NoNewPrivileges = true;
+          CapabilityBoundingSet = "";
+          SystemCallFilter = [
+            "@system-service"
+            "~@privileged @resources"
+          ];
+          SystemCallArchitectures = "native";
+          RestrictNamespaces = true;
+          RestrictRealtime = true;
+          RestrictSUIDSGID = true;
+          LockPersonality = true;
+          MemoryDenyWriteExecute = true;
+          ProtectClock = true;
+          ProtectHostname = true;
+          ProtectKernelLogs = true;
+          ProtectKernelModules = true;
+          ProtectKernelTunables = true;
+          ProtectControlGroups = true;
+          ProtectProc = "invisible";
+          MemoryMax = "256M";
+          TasksMax = 64;
         };
       };
 

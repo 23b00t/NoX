@@ -65,6 +65,7 @@
         nox-rpc = final.callPackage ./nix/nox-rpc.nix { };
         nox-cli = final.callPackage ./nix/nox-cli.nix { };
         nox-screencast = final.callPackage ./nix/nox-screencast.nix { };
+        nox-wl-sandbox = final.callPackage ./nix/nox-wl-sandbox.nix { };
         # Device-model stubdomain for HVM domains (Tails test, xen-vnc)
         xen-stubdom-linux = final.callPackage ./nix/xen-stubdom-linux { };
       };
@@ -109,6 +110,7 @@
             nox-rpc
             nox-cli
             nox-screencast
+            nox-wl-sandbox
             xen-stubdom-linux
             ;
           options-doc = pkgs.callPackage ./nix/options-doc.nix { };

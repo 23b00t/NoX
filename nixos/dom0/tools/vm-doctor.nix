@@ -75,28 +75,4 @@ in
     pkgs.procps
     pkgs.wl-clipboard
   ];
-
-  # Read-only xl calls of nox without a password for the wheel group,
-  # exactly these: Xen's log for the doctor's check `xl dmesg`, the free
-  # memory nox disp checks before a start, and (with sys-usb) the PCI devices
-  # of sys-usb's domain for the check `usb controllers`. The rest of xl still
-  # asks where sudo asks
-  security.sudo.extraRules = [
-    {
-      groups = [ "wheel" ];
-      commands =
-        map
-          (command: {
-            inherit command;
-            options = [ "NOPASSWD" ];
-          })
-          (
-            [
-              "/run/current-system/sw/bin/xl dmesg"
-              "/run/current-system/sw/bin/xl info free_memory"
-            ]
-            ++ lib.optional hasSysUsb "/run/current-system/sw/bin/xl pci-list ${usbDomain}"
-          );
-    }
-  ];
 }

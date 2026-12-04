@@ -454,14 +454,14 @@ module).
 | `nox rebuild [--all] [--switch] [--machine m] [--branch b]` | `dom0-update …`: build the branch as it is; `--all`: `update-all` without `--bump` (then the Whonix domains and kali, no new inputs; not with `--iso`) |
 | `nox rebuild --iso <vm> [--branch b]` | `dom0-update --iso <vm> …` (installer ISO from the builder straight to the VM, see "Installer"; log `~/.local/state/nox/update-iso.log`) |
 | `nox mic on\|off\|status` | dom0's microphone for the VMs with the registry field `microphone` (nox-pulse-mic, dom0/vm-audio.nix): on until `off` or the next boot, `off` ends running recordings; waybar shows "VM" in red while on |
-| `nox usb list\|attach\|detach\|allow-input …` | built in (src/usb.rs): the devices in sys-usb and their owners, attach one to a VM over USB/IP (registry `allowedOwners`), take it back, let an input device into dom0 until it is unplugged; the service `vm-usb-auto` (`nox usb auto`) keeps the assignments (defaultOwner, VM restarts, unplugging), state in `/run/vm-usb` |
-| `nox input to <vm> [--bt]`, `nox input back [vm]` | built in (src/usb.rs): keyboard and mouse (registry `host-allow` devices the VM may own; `--bt` also the Bluetooth adapter) to a VM in one step, and back |
+| `nox usb list\|attach\|detach\|allow-input …` | built in (src/usb.rs): the devices in sys-usb and their owners, attach one to a VM over USB/IP (registry `allowedOwners`; an input device asks first unless `-y`), take it back, let an input device into dom0 until it is unplugged; the service `vm-usb-auto` (`nox usb auto`) keeps the assignments (defaultOwner, VM restarts, unplugging), state in `/run/vm-usb` |
+| `nox input to <vm> [--bt] [-y]`, `nox input back [vm]` | built in (src/usb.rs): keyboard and mouse (registry `host-allow` devices the VM may own; `--bt` also the Bluetooth adapter) to a VM in one step (asks first unless `-y`), and back |
 | `nox lab list\|attach\|detach [vm]` | built in (src/lab.rs): a labTarget VM on sys-firewall's lab bridge while kali tests it |
 | `nox doctor [-v\|-vv]` | built in (src/doctor.rs): smoke test of the running system (also WARNs when a relay still runs the config of an older generation, `nox restart <vm>`; starts nothing and only reads, except the clipboard round trip, which restores both clipboards); prints the result line and the failures with their details, `-v` every check, `-vv` every check with details |
 | `nox doctor --ack` | the kernel / `xl dmesg` errors the runs reported become known noise of this machine (no longer a failure; list in `~/.local/state/nox-doctor/errors-known`, delete a line to forget it) |
 | `nox doctor --mark` | marks the kernel / `xl dmesg` errors shown so far as seen: only this run moves the marker, every other run (`-v` too) shows the errors since the last `--mark` (first run: since boot) |
-| `nox rollback <vm> [--gen n\|mark \| --mark \| --unmark \| --reset]` | built in (src/rollback.rs): runner of an older system generation (or the VM's mark) as its `current`, VM restarted; holds over reboots until another system is activated (update, rebuild) or `--reset`. `--mark`: the VM's current runner as known good, one per VM, survives `nox gc`; `--unmark` drops it again (a rollback to the mark holds until `--reset`). `nox list` (ROLLBACK) and `nox doctor` (WARN) show rolled back VMs. Configuration only; data comes back with `nox backup restore` |
-| `nox gc [--keep n] [-n]` | built in (src/rollback.rs): old system generations, then GC; default keeps 3 |
+| `nox rollback <vm> [--gen n\|mark \| --mark \| --unmark \| --reset] [-y]` | built in (src/rollback.rs): runner of an older system generation (or the VM's mark) as its `current`, VM restarted; holds over reboots until another system is activated (update, rebuild) or `--reset`. `--mark`: the VM's current runner as known good, one per VM, survives `nox gc`; `--unmark` drops it again (a rollback to the mark holds until `--reset`). `nox list` (ROLLBACK) and `nox doctor` (WARN) show rolled back VMs. Changes ask first unless `-y` (the listing never asks). Configuration only; data comes back with `nox backup restore` |
+| `nox gc [--keep n] [-n] [-y]` | built in (src/rollback.rs): old system generations, then GC; default keeps 3; asks first unless `-y` or `-n` |
 
 ### Machine-readable output
 
@@ -476,6 +476,7 @@ to parse it:
 
 - `data`: the command's result (`nox_api::vm::VmList` for `list`, …); it can
   be there next to an `error` (`nox restart a b`: what happened to each VM).
+- Commands that ask first (`nox gc`, `nox rollback`, `nox input to`, `nox usb attach` of an input device) refuse `--json` without `-y` (`usage`); without a terminal they ask in a rofi dialog.
 - `error.kind` and the exit code (the same without `--json`):
 
   | kind | exit | meaning |
@@ -488,7 +489,7 @@ to parse it:
   | `conflict` | 5 | wrong state (VM not running, device attached elsewhere, file exists) |
   | `unavailable` | 6 | a domain or service does not answer (sys-usb, a VM's rpc, a relay) |
   | `missing` | 127 | this machine lacks the feature or program (no lab bridge, no sys-print) |
-  | `cancelled` | 130 | the user said no |
+  | `cancelled` | 130 | the user said no (a confirmation `nox gc`, `nox rollback`, `nox input to`, `nox usb attach` of an input device asked for was not given) |
 
 - A VM's `state` comes from its systemd unit only (`running`, `starting`,
   `stopping`, `stopped`, `failed`, `unknown`): the unit runs exactly as long

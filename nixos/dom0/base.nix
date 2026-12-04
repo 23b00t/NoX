@@ -1,6 +1,6 @@
 # dom0 base (moved unchanged from nixos-config machines/common-configuration.nix,
 # NoX modules step 1): boot/kernel/VFIO from the registry's host profile,
-# pkgs with the wprs overlay, desktop session (sddm, portals,
+# pkgs with the wprs overlay, desktop session (greetd: user.nix,
 # pipewire), the VM bridges, microvm.vms from the registry and
 # vmDefinitions, nix settings. The user's part (account, locale, keyboards,
 # shell and tools, hardware profile) stays in the user's config.
@@ -183,12 +183,11 @@ in
     ./tools
   ];
 
-  # For proper XDG desktop integration; the compositor's portal config
-  # comes with its module (desktop/niri.nix)
-  xdg.portal = {
-    enable = true;
-    extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
-  };
+  # No XDG portals in dom0: no sandboxed apps ask
+  # for files or secrets here, xdg-open goes by mimeapps (desktop/gtk-qt.nix),
+  # screen sharing talks to niri's org.gnome.Mutter.ScreenCast directly
+  # (dom0/screencast.nix)
+  xdg.portal.enable = false;
 
   environment = {
     systemPackages = with pkgs; [
@@ -200,14 +199,9 @@ in
       xdg-utils # Collection of XDG desktop integration tools
       desktop-file-utils # for updating desktop database
 
-      # sddm
-      sddm-astronaut
-
       # Hardware
       brightnessctl # screen brightness control
 
-      # Audio
-      pavucontrol
       # playerctl
       fzf
     ];
@@ -229,28 +223,31 @@ in
     ssh.startAgent = true;
   };
 
-  # For polkit authentication
+  # polkit without an agent: nothing in dom0 asks through a dialog any more
+  # (the VM units are allowed by rule,
+  # dom0/tools/privileges.nix; the rest is sudo with a password)
   security = {
     polkit.enable = true;
     pam.services.swaylock = { };
     rtkit.enable = true;
+    # pipewire's realtime threads come from rtkit, asked once at its start;
+    # rtkit asks polkit, whose policy allows it only from an active or
+    # inactive session. greetd starts the user manager (logind class
+    # `manager`) ~1.5 s before the user's tty session: pipewire and
+    # nox-pulse-vm asked in between, were refused and stayed without
+    # realtime; the sound of the VMs stuttered (2026-12-04). The user may
+    # always
+    polkit.extraConfig = ''
+      // NoX: realtime for the user's audio services, with or without a session
+      polkit.addRule(function (action, subject) {
+        if (action.id.indexOf("org.freedesktop.RealtimeKit1.") == 0 && subject.user == "${config.nox.user}")
+          return polkit.Result.YES;
+        return polkit.Result.NOT_HANDLED;
+      });
+    '';
   };
 
   systemd = {
-    user.services.polkit-gnome-authentication-agent-1 = {
-      description = "polkit-gnome-authentication-agent-1";
-      wantedBy = [ "graphical-session.target" ];
-      wants = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" ];
-      serviceConfig = {
-        Type = "simple";
-        ExecStart = "${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1";
-        Restart = "on-failure";
-        RestartSec = 1;
-        TimeoutStopSec = 10;
-      };
-    };
-
     # Host provides the internal L2 fabric; sys-net provides routing/NAT.
     network = {
       enable = true;
@@ -322,37 +319,16 @@ in
     # devices, also passed-through ones (2026-10-14)
     tlp.enable = false;
 
-    # gnome-keyring (programs.niri enables it for the Secret portal) brings
-    # a gcr SSH agent that would take over SSH_AUTH_SOCK from
-    # programs.ssh.startAgent (above)
-    gnome.gcr-ssh-agent.enable = false;
+    # No Secret Service in dom0: programs.niri turns gnome-keyring on for
+    # the Secret portal (no portals here, base above); nothing in dom0 keeps
+    # secrets in it. Its gcr SSH agent goes with it
+    gnome.gnome-keyring.enable = false;
 
     dbus.enable = true;
     upower.enable = true;
     libinput.enable = true;
 
-    displayManager.sddm = {
-      enable = true;
-      theme = "sddm-astronaut-theme";
-      wayland = {
-        enable = true;
-      };
-      extraPackages = with pkgs.kdePackages; [
-        qtsvg
-        qtmultimedia
-        qtvirtualkeyboard
-      ];
-      settings = {
-        Theme = {
-          # nox.theme.cursor (desktop/gtk-qt.nix installs the package)
-          CursorTheme = config.nox.desktop.theme.cursor.name;
-          CursorSize = toString config.nox.desktop.theme.cursor.size;
-        };
-        Wayland = {
-          EnableHiDPI = true;
-        };
-      };
-    };
+    # No graphical login: greetd (dom0/user.nix) starts the session
 
     # Sound
     pulseaudio.enable = false;

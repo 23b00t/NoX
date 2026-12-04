@@ -17,13 +17,14 @@ let
   lua = s: "[==[${s}]==]";
 in
 {
-  # Session: UWSM starts graphical-session.target, which waybar, swaync and
+  # Session: UWSM starts graphical-session.target, which waybar, mako and
   # wpaperd need
   programs.hyprland = {
     enable = true;
     withUWSM = true;
   };
-  services.displayManager.defaultSession = "hyprland-uwsm";
+  # What greetd starts at boot and after a logout (agreety)
+  services.greetd.settings.initial_session.command = "uwsm start hyprland-uwsm.desktop";
 
   nox.desktop = {
     compositor = null;

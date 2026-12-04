@@ -89,9 +89,12 @@ let
         msg="$msg"$'\n'"  $(printf '%s' "$n" | esc)"
       done
     fi
-    # The launcher theme has no message box: add one above the choices
+    # The launcher theme has no message box: add one above the choices.
+    # Its pid file in nox-rpcd's runtime dir: the sandbox has /run/user
+    # read-only
     rofi() {
-      timeout 30 ${pkgs.rofi}/bin/rofi -dmenu -theme /etc/xdg/rofi/config.rasi \
+      timeout 30 ${pkgs.rofi}/bin/rofi -pid /run/nox-rpcd/rofi.pid \
+        -dmenu -theme /etc/xdg/rofi/config.rasi \
         -theme-str 'mainbox { children: [ "inputbar", "message", "listview" ]; }
           message { padding: 10px 14px; background-color: @main-bg; }
           textbox { horizontal-align: 0; background-color: @main-bg; text-color: @main-fg; }
@@ -299,8 +302,10 @@ let
   # Boot order (xen-migration.md, spec step 3): group 1 = the driver domains
   # that start at boot, started in parallel; every other domain waits for
   # nox-sys.target = each of them booted (its relay connected, NoX
-  # --ready-file), at most 120 s. The Whonix-Gateway is not in group 1: it
-  # waits up to 90 s for sys-net's uplink before it starts, which held every
+  # --ready-file), at most 120 s, except the VMs with a late uplink
+  # (net-config `attachLate`, the default behind a driver domain): they boot
+  # together with group 1. The Whonix-Gateway
+  # is not in group 1: it waits up to 90 s for sys-net's uplink before it starts, which held every
   # app VM back (2026-10-26: 2 min); now it waits for group 1 like the
   # others, and the Workstation waits for the Gateway itself (its pre-start)
   imageDomains = config.services.xen-image-domains.domains;
@@ -384,6 +389,8 @@ in
     ../modules/xen-vnc.nix
     ../modules/xen-lab.nix
     ./vm-audio.nix
+    ./hardened-malloc.nix
+    ./experimental.nix
     ./screencast.nix
     ../development
     inputs.nox.nixosModules.relay
@@ -470,6 +477,13 @@ in
 
   services = {
     xen-memory-balancer.enable = true;
+
+    # dom0 names nothing on a LAN: no LLMNR or mDNS responder (both listened
+    # on 0.0.0.0, also towards the VM bridges)
+    resolved.settings.Resolve = {
+      LLMNR = false;
+      MulticastDNS = false;
+    };
 
     # dom0 pulls its system from the builder VM (v2.4): `dom0-update [--switch]`;
     # only with a builder (nox.infra.builder)
@@ -939,7 +953,13 @@ in
           };
         }
         // lib.mapAttrs' (n: _: lib.nameValuePair "microvm@${n}" afterSys) (
-          lib.filterAttrs (n: _: !builtins.elem n sysGroup.vms) config.microvm.vms
+          # Not the VMs with a late uplink (net-config `attachLate`): they need
+          # nothing of group 1 to boot, xen-links attaches the vif once its
+          # backend is up
+          lib.filterAttrs (
+            n: vm:
+            !builtins.elem n sysGroup.vms && !(vm.config.config.services.net-config.uplink.attachLate or false)
+          ) config.microvm.vms
         )
         // lib.mapAttrs' (n: _: lib.nameValuePair "xen-image@${n}" afterSys) (
           lib.filterAttrs (n: _: !builtins.elem n sysGroup.images) imageDomains

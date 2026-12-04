@@ -45,7 +45,7 @@ in
     consoleLogLevel = lib.mkDefault 3;
   };
 
-  # Keep the last splash frame until sddm draws (no text console in between).
+  # Keep the last splash frame until the session (niri) draws (no text console in between).
   # The leading "-" as upstream: without plymouthd (any switch that restarts
   # the unit) `plymouth quit` exits 1, switch-to-configuration then exits 4
   # and update-all stops before the image domains

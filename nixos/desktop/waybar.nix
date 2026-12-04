@@ -110,7 +110,7 @@ in
         #custom-bluetooth,
         #custom-vm-mic,
         #custom-screencast,
-        #custom-swaync,
+        #custom-notifications,
         #custom-cputemp {
           padding: 0 10px;
           margin: 0 1px;
@@ -259,7 +259,7 @@ in
             "custom/vm-mic",
             "custom/screencast",
             "battery",
-            "custom/swaync",
+            "custom/notifications",
           ],
 
           // Workspaces instead of one icon per window (nox.desktop.waybar.workspaces)
@@ -316,7 +316,7 @@ in
           "pulseaudio": {
             "format": "{icon} {volume}%",
             "format-muted": " mute",
-            "on-click": "pavucontrol",
+            "on-click": "foot --app-id=nox-mixer wiremix",
             "scroll-step": 5,
             "format-icons": {
               "default": ["", "", ""]
@@ -374,10 +374,13 @@ in
           },
 
 
-          "custom/swaync": {
-            "format": "",
-            "tooltip": "Notifications",
-            "on-click": "swaync-client -t"
+          "custom/notifications": {
+            "return-type": "json",
+            "exec": "nox-notify status",
+            "interval": "once",
+            "signal": 8,
+            "on-click": "nox-notify menu",
+            "on-click-right": "nox-notify dnd"
           },
 
           "custom/cputemp": {
@@ -400,7 +403,7 @@ in
     after = [ "graphical-session.target" ];
     wantedBy = [ "graphical-session.target" ];
     # The modules' on-click/on-scroll commands (brightnessctl,
-    # swaync-client, pavucontrol, bt-manager) come from the system profile;
+    # nox-notify, foot + wiremix, bt-manager) come from the system profile;
     # a NixOS unit's PATH would only hold coreutils & co.
     path = [
       "/run/wrappers"

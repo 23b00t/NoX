@@ -92,6 +92,11 @@ let
     for c in ${stateDir}/image-sha/*; do
       [ ! -e "$c" ] || [ -e "/nix/store/''${c##*/}" ] || rm -f "$c"
     done
+    # Hand the freed blocks (old images, the min-free GC, build dirs) back
+    # to dom0's sparse image file now: dom0-update stops this builder right
+    # after the run, before the boot's fstrim timer (5 min) fires
+    /run/wrappers/bin/sudo -n ${config.systemd.package}/bin/systemctl start fstrim.service >/dev/null 2>&1 || true
+    timing fstrim
     t0=$t_start
     timing total
     echo "$manifest"

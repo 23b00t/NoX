@@ -70,8 +70,8 @@ in
 
     # GTK apps started from a shell: Adwaita (dark unless nox.theme.dark is
     # false). Login shells only, as under home-manager: in the session
-    # (systemd user units) GTK_THEME overrides swaync's style.css with
-    # Adwaita's opaque background
+    # (systemd user units) GTK_THEME makes GTK services use
+    # Adwaita's opaque background instead of their own style
     loginShellInit = ''
       export GTK_THEME=${if dark then "Adwaita:dark" else "Adwaita"}
     '';
@@ -91,13 +91,6 @@ in
 
   # /etc/xdg/mimeapps.list
   xdg.mime.defaultApplications = {
-    # Images
-    "image/png" = "satty.desktop";
-    "image/jpeg" = "satty.desktop";
-    "image/jpg" = "satty.desktop";
-    "image/webp" = "satty.desktop";
-    "image/gif" = "satty.desktop";
-
     # Videos
     "video/mp4" = video;
     "video/webm" = video;
@@ -115,7 +108,5 @@ in
     "text/plain" = "vim.desktop";
     "text/markdown" = "vim.desktop";
   };
-
-  xdg.portal.xdgOpenUsePortal = true;
 
 }

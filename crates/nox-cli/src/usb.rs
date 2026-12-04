@@ -810,8 +810,30 @@ pub fn list() -> ExitCode {
     out::finish("usb list", o, |l| print!("{}", render_list(&l.devices)))
 }
 
+/// The device is an input device (registry input whitelist or let in with
+/// allow-input): it would grab dom0's keyboard or mouse. Unknown devices and
+/// errors count as no; attach reports them itself
+fn is_input_device(device: &str) -> bool {
+    let Ok(ctx) = Ctx::open() else {
+        return false;
+    };
+    let Ok(devs) = ctx.devs() else {
+        return false;
+    };
+    resolve_dev(&devs, &ctx.reg.devices, device).is_some_and(|d| {
+        ctx.reg.default_owner(&d.vp) == Some("host")
+            || ctx.inputs().contains(&format!("{} {}", d.busid, d.vp))
+    })
+}
+
 /// `nox usb attach <device> <vm>`
-pub fn attach(device: &str, vm: &str) -> ExitCode {
+pub fn attach(device: &str, vm: &str, yes: bool) -> ExitCode {
+    if is_input_device(device) {
+        let q = format!("Give input device {device} to {vm}?");
+        if let Some(code) = out::gate("usb attach", yes, &q) {
+            return code;
+        }
+    }
     out::finish_quiet("usb attach", attach_device(device, vm).into())
 }
 
@@ -921,7 +943,11 @@ pub fn auto() -> ExitCode {
 
 /// `nox input to <vm> [--bt]`: the registry's input devices (with --bt the
 /// Bluetooth adapter too) that are plugged in go to the VM
-pub fn input_to(vm: &str, bt: bool) -> ExitCode {
+pub fn input_to(vm: &str, bt: bool, yes: bool) -> ExitCode {
+    let q = format!("Give dom0's keyboard and mouse to {vm}?");
+    if let Some(code) = out::gate("input to", yes, &q) {
+        return code;
+    }
     out::finish_quiet("input to", input_to_run(vm, bt))
 }
 

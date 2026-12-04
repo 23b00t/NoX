@@ -384,6 +384,9 @@ enum Cmd {
         /// Back to the running system's runner (restarts the VM)
         #[arg(long)]
         reset: bool,
+        /// Do not ask (needed with --json; the listing never asks)
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Delete old system generations, then collect garbage
     Gc {
@@ -393,6 +396,9 @@ enum Cmd {
         /// Only show what would be deleted
         #[arg(short = 'n', long)]
         dry_run: bool,
+        /// Do not ask (needed with --json)
+        #[arg(short, long)]
+        yes: bool,
     },
     /// The most useful xl/Xen commands: pick one by number, edit it, run it
     Xen(Pick),
@@ -656,6 +662,9 @@ enum Usb {
         device: String,
         /// VM name
         vm: String,
+        /// Do not ask for an input device (needed with --json)
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Take a device back from its VM
     Detach {
@@ -699,6 +708,9 @@ enum Input {
         /// Also the Bluetooth adapter (controllers)
         #[arg(long)]
         bt: bool,
+        /// Do not ask (needed with --json)
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Take them back to dom0 (from VM, default: wherever they are)
     Back {
@@ -1113,7 +1125,7 @@ fn main() -> ExitCode {
         Cmd::Mic { action } => mic(action),
         Cmd::Usb { action } => match action {
             Usb::List => usb::list(),
-            Usb::Attach { device, vm } => usb::attach(&device, &vm),
+            Usb::Attach { device, vm, yes } => usb::attach(&device, &vm, yes),
             Usb::Detach { device } => usb::detach(&device),
             Usb::AllowInput { busid } => usb::allow_input(&busid),
             Usb::Auto => usb::auto(),
@@ -1124,7 +1136,7 @@ fn main() -> ExitCode {
             Lab::Detach { vm } => lab::detach(&vm),
         },
         Cmd::Input { action } => match action {
-            Input::To { vm, bt } => usb::input_to(&vm, bt),
+            Input::To { vm, bt, yes } => usb::input_to(&vm, bt, yes),
             Input::Back { vm } => usb::input_back(vm.as_deref()),
         },
         Cmd::Doctor { verbose, ack, mark } => {
@@ -1140,6 +1152,7 @@ fn main() -> ExitCode {
             mark,
             unmark,
             reset,
+            yes,
         } => {
             let op = if let Some(g) = gen {
                 rollback::Op::Gen(g)
@@ -1152,9 +1165,9 @@ fn main() -> ExitCode {
             } else {
                 rollback::Op::List
             };
-            rollback::main(&vm, op)
+            rollback::main(&vm, op, yes)
         }
-        Cmd::Gc { keep, dry_run } => rollback::gc(keep, dry_run),
+        Cmd::Gc { keep, dry_run, yes } => rollback::gc(keep, dry_run, yes),
         Cmd::Xen(p) => pick("xen", p),
         Cmd::Nix(p) => pick("nix", p),
         Cmd::Root(p) => pick("root", p),
@@ -1189,13 +1202,14 @@ mod tests {
             mark,
             unmark,
             reset,
+            yes,
         }) = cli.command
         else {
             panic!("not rollback")
         };
         assert_eq!(
-            (vm.as_str(), gen.as_deref(), mark, unmark, reset),
-            ("steam", Some("mark"), false, false, false)
+            (vm.as_str(), gen.as_deref(), mark, unmark, reset, yes),
+            ("steam", Some("mark"), false, false, false, false)
         );
         assert!(Cli::try_parse_from(["nox", "rollback", "steam", "--mark", "--reset"]).is_err());
         let cli = Cli::try_parse_from(["nox", "rollback", "steam", "--unmark"]).unwrap();
@@ -1215,14 +1229,51 @@ mod tests {
         assert!(
             Cli::try_parse_from(["nox", "rollback", "steam", "--unmark", "--gen", "mark"]).is_err()
         );
+        let cli = Cli::try_parse_from(["nox", "rollback", "steam", "--reset", "-y"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Cmd::Rollback {
+                reset: true,
+                yes: true,
+                ..
+            })
+        ));
+        // The listing takes -y too (it never asks)
+        assert!(Cli::try_parse_from(["nox", "rollback", "steam", "--yes"]).is_ok());
         assert!(Cli::try_parse_from(["nox", "snapshot", "steam"]).is_err());
+    }
+
+    #[test]
+    fn confirmed_commands_take_yes() {
+        let yes = |a: &[&str]| -> bool {
+            let mut v = vec!["nox"];
+            v.extend(a);
+            match Cli::try_parse_from(v).unwrap().command {
+                Some(Cmd::Gc { yes, .. }) => yes,
+                Some(Cmd::Input {
+                    action: Input::To { yes, .. },
+                }) => yes,
+                Some(Cmd::Usb {
+                    action: Usb::Attach { yes, .. },
+                }) => yes,
+                _ => panic!("unexpected command"),
+            }
+        };
+        assert!(!yes(&["gc"]));
+        assert!(yes(&["gc", "-y"]));
+        assert!(yes(&["gc", "--keep", "2", "--yes"]));
+        assert!(yes(&["gc", "-n", "-y"]));
+        assert!(!yes(&["input", "to", "steam"]));
+        assert!(yes(&["input", "to", "steam", "--bt", "-y"]));
+        assert!(!yes(&["usb", "attach", "1-2", "chat"]));
+        assert!(yes(&["usb", "attach", "1-2", "chat", "--yes"]));
     }
 
     #[test]
     fn input_to_and_back() {
         let cli = Cli::try_parse_from(["nox", "input", "to", "steam", "--bt"]).unwrap();
         let Some(Cmd::Input {
-            action: Input::To { vm, bt },
+            action: Input::To { vm, bt, .. },
         }) = cli.command
         else {
             panic!("not input to")

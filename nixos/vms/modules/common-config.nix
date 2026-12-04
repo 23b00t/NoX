@@ -245,6 +245,10 @@ in
     # Emergency access over `xl console` (hvc0): the user has no password,
     # so log in automatically; the console is reachable only from dom0
     services.getty.autologinUser = cfg.user;
+    # Only there: an HVM guest also has VTs, and a passed-through keyboard
+    # (sys-usb) types into them, so no getty (and no autologin) on tty*
+    systemd.services."getty@".enable = false;
+    systemd.services."autovt@".enable = false;
 
     programs = {
       # dconf on the VM's own session bus (apps started over RPC use it,

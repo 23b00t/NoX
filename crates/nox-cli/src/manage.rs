@@ -363,16 +363,16 @@ fn result(vm: &str, message: Option<String>) -> VmActionResult {
     }
 }
 
-/// One VM: the sudo systemctl call, then its tray apps and session windows
+/// One VM: the systemctl call, then its tray apps and session windows
 /// for a (re)start. The flag: the session step failed, which ends a run
 /// over several VMs (a failed systemctl call does not)
 fn act_domain(action: VmAction, d: &Domain) -> (VmActionResult, bool) {
     let unit = d.service();
     let was_active = sys::is_active(&unit);
     let v = verb(action);
-    out::say(&format!("sudo systemctl {v} {unit}"));
-    // sudo: NOPASSWD for start/stop/restart of microvm@ and xen-image@
-    if sys::run("sudo", ["systemctl", v, unit.as_str()]) != 0 {
+    out::say(&format!("systemctl {v} {unit}"));
+    // No sudo: polkit lets the dom0 user manage the registry's VM units
+    if sys::run("systemctl", [v, unit.as_str()]) != 0 {
         return (
             result(&d.name, Some(format!("systemctl {v} {unit} failed"))),
             false,

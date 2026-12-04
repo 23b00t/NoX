@@ -13,6 +13,7 @@
     ./vm-run.nix
     ./vm-gui.nix
     ./vm-doctor.nix
+    ./privileges.nix
     ./vm-backup.nix
     ./vm-rollback.nix
     ./printers.nix

@@ -9,7 +9,6 @@
 //! generation is read from the install unit of that system.
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -78,11 +77,6 @@ fn parse_generations<S: AsRef<str>>(names: &[S]) -> Vec<u32> {
 fn old_generations(gens: &[u32], keep: u32) -> Vec<u32> {
     let keep = keep as usize;
     gens[..gens.len().saturating_sub(keep)].to_vec()
-}
-
-/// Content of `rollback.info`
-fn info_content(system: &str, label: &str) -> String {
-    format!("{system}\n{label}\n")
 }
 
 /// The info file's label (line 2)
@@ -249,23 +243,19 @@ fn gen_link(n: impl std::fmt::Display) -> String {
     format!("{PROFILES}/system-{n}-link")
 }
 
-/// `sudo prog args…` with stdout dropped and `stdin` (if any) written to it
-fn sudo(args: &[&str], stdin: Option<&str>) -> Result<(), Error> {
-    let mut cmd = Command::new("sudo");
-    cmd.args(args).stdout(Stdio::null());
-    if stdin.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
+/// `sudo nox-priv args…` (the root helper validates everything itself),
+/// stdout dropped
+fn sudo(args: &[&str]) -> Result<(), Error> {
     let cmdline = args.join(" ");
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| fail(format!("cannot run sudo {cmdline}: {e}")))?;
-    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        let _ = pipe.write_all(text.as_bytes());
-    }
-    match child.wait() {
+    match Command::new("sudo")
+        .arg("nox-priv")
+        .args(args)
+        .stdout(Stdio::null())
+        .status()
+    {
         Ok(s) if s.success() => Ok(()),
-        _ => Err(fail(format!("sudo {cmdline} failed"))),
+        Ok(_) => Err(fail(format!("nox-priv {cmdline} failed"))),
+        Err(e) => Err(fail(format!("cannot run sudo nox-priv {cmdline}: {e}"))),
     }
 }
 
@@ -392,18 +382,7 @@ fn set_gen(v: &Vm, label: &str) -> Outcome<RollbackChange> {
             ),
         );
     }
-    let info = info_content(&canon("/run/current-system").unwrap_or_default(), label);
-    let steps = || -> Result<(), Error> {
-        // $state/<vm> belongs to the microvm user: the links need root.
-        // rollback: GC root, the generation can be deleted (nox gc) while
-        // the rollback holds
-        let root = format!("{}/rollback", v.dir);
-        sudo(&["nix-store", "--realise", &r, "--add-root", &root], None)?;
-        let info_file = format!("{}/rollback.info", v.dir);
-        sudo(&["tee", &info_file], Some(&info))?;
-        sudo(&["ln", "-sTf", &r, &format!("{}/current", v.dir)], None)
-    };
-    if let Err(e) = steps() {
+    if let Err(e) = sudo(&["rollback-gen", &v.name, label]) {
         return Outcome::fail(e.kind, e.message);
     }
     let what = if label == "mark" {
@@ -433,11 +412,7 @@ fn finish_restart(c: RollbackChange) -> Outcome<RollbackChange> {
 }
 
 fn mark(v: &Vm) -> Outcome<RollbackChange> {
-    let root = format!("{}/mark", v.dir);
-    if let Err(e) = sudo(
-        &["nix-store", "--realise", &v.cur, "--add-root", &root],
-        None,
-    ) {
+    if let Err(e) = sudo(&["rollback-mark", &v.name]) {
         return Outcome::fail(e.kind, e.message);
     }
     out::say(&format!(
@@ -458,7 +433,7 @@ fn unmark(v: &Vm) -> Outcome<RollbackChange> {
     }
     // Only the link (the GC root): a rollback to the mark keeps its own
     // root (`rollback`) and holds until --reset or the next system
-    if let Err(e) = sudo(&["rm", "-f", &format!("{}/mark", v.dir)], None) {
+    if let Err(e) = sudo(&["rollback-unmark", &v.name]) {
         return Outcome::fail(e.kind, e.message);
     }
     out::say(&format!("{}: mark dropped", v.name));
@@ -475,19 +450,7 @@ fn unmark(v: &Vm) -> Outcome<RollbackChange> {
 }
 
 fn reset(v: &Vm) -> Outcome<RollbackChange> {
-    let steps = || -> Result<(), Error> {
-        sudo(&["ln", "-sTf", &v.sys, &format!("{}/current", v.dir)], None)?;
-        sudo(
-            &[
-                "rm",
-                "-f",
-                &format!("{}/rollback", v.dir),
-                &format!("{}/rollback.info", v.dir),
-            ],
-            None,
-        )
-    };
-    if let Err(e) = steps() {
+    if let Err(e) = sudo(&["rollback-reset", &v.name]) {
         return Outcome::fail(e.kind, e.message);
     }
     out::say(&format!("{}: current = running system", v.name));
@@ -497,7 +460,7 @@ fn reset(v: &Vm) -> Outcome<RollbackChange> {
     finish_restart(c)
 }
 
-pub fn main(vm: &str, op: Op) -> ExitCode {
+pub fn main(vm: &str, op: Op, yes: bool) -> ExitCode {
     let state = check_microvm(vm).and_then(|()| load(vm));
     let v = match state {
         Ok(v) => v,
@@ -508,6 +471,18 @@ pub fn main(vm: &str, op: Op) -> ExitCode {
             );
         }
     };
+    let question = match &op {
+        Op::List => None,
+        Op::Gen(g) => Some(format!("Roll back {vm} to generation {g}?")),
+        Op::Mark => Some(format!("Mark the current runner of {vm}?")),
+        Op::Unmark => Some(format!("Drop the mark of {vm}?")),
+        Op::Reset => Some(format!("Reset {vm} to the running system?")),
+    };
+    if let Some(q) = question {
+        if let Some(code) = out::gate("rollback", yes, &q) {
+            return code;
+        }
+    }
     match op {
         Op::List => out::finish("rollback", Outcome::ok(list(&v)), |l| {
             println!("{HEADER}");
@@ -567,40 +542,23 @@ fn gc_inner(keep: u32, dry_run: bool) -> Result<GcReport, Error> {
         }
         return Ok(report);
     }
-    let step = |rc: i32, what: &str| {
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(fail(format!("{what} failed")))
-        }
-    };
-    if !old.is_empty() {
-        let profile = format!("{PROFILES}/system");
-        let args = ["nix-env", "-p", &profile, "--delete-generations"]
-            .into_iter()
-            .map(String::from)
-            .chain(drop);
-        step(sys::run("sudo", args), "nix-env --delete-generations")?;
-        // Boot menu without the deleted generations; the default entry stays
-        // the profile's newest generation
-        let switch = format!(
-            "{}/bin/switch-to-configuration",
-            canon(&profile).unwrap_or(profile)
-        );
-        step(
-            sys::run("sudo", [switch.as_str(), "boot"]),
-            "switch-to-configuration boot",
-        )?;
-    }
-    step(sys::run("sudo", ["nix-store", "--gc"]), "nix-store --gc")?;
-    // Store images no remaining generation, rollback or mark boots from
-    if sys::on_path("nox-image") {
-        step(sys::run("sudo", ["nox-image", "gc"]), "nox-image gc")?;
+    // The helper deletes the generations, rewrites the boot menu (the default
+    // entry stays the newest generation), collects the store and the store
+    // images no remaining generation, rollback or mark boots from
+    let args = ["nox-priv", "gc"].into_iter().map(String::from).chain(drop);
+    if sys::run("sudo", args) != 0 {
+        return Err(fail("nox-priv gc failed"));
     }
     Ok(report)
 }
 
-pub fn gc(keep: u32, dry_run: bool) -> ExitCode {
+pub fn gc(keep: u32, dry_run: bool, yes: bool) -> ExitCode {
+    if !dry_run {
+        let q = format!("Delete old generations (keep {keep}) and collect garbage?");
+        if let Some(code) = out::gate("gc", yes, &q) {
+            return code;
+        }
+    }
     out::finish_quiet("gc", gc_inner(keep, dry_run).into())
 }
 
@@ -650,7 +608,6 @@ mod tests {
 
     #[test]
     fn info_file() {
-        assert_eq!(info_content("/nix/store/sys", "7"), "/nix/store/sys\n7\n");
         assert_eq!(info_label("/nix/store/sys\nmark\n"), Some("mark"));
         assert_eq!(info_label("/nix/store/sys\n"), None);
     }

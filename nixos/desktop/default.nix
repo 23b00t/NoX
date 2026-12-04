@@ -1,5 +1,5 @@
 # Desktop of dom0: the compositor (nox.desktop.compositor, niri by default),
-# waybar, rofi, swaync, wpaperd, swaylock, foot, GTK/Qt theme. Every config
+# waybar, rofi, mako, wpaperd, swaylock, foot, GTK/Qt theme. Every config
 # file lives in /etc (niri: /etc/niri/config.kdl, the rest under /etc/xdg).
 {
   config,
@@ -31,10 +31,125 @@ let
       description = "KDL value";
     };
 
-  json = pkgs.formats.json { };
   toml = pkgs.formats.toml { };
-  swayncConfig = json.generate "config.json" cfg.swaync.settings;
-  swayncStyle = pkgs.writeText "swaync-style.css" cfg.swaync.style;
+
+  # mako: nox.desktop.mako.settings as top-level `key=value` lines, then the
+  # criteria sections (extraConfig)
+  makoValue = v: if lib.isBool v then (if v then "1" else "0") else toString v;
+  makoConfig = pkgs.writeText "mako-config" (
+    lib.concatStrings (lib.mapAttrsToList (n: v: "${n}=${makoValue v}\n") cfg.mako.settings)
+    + cfg.mako.extraConfig
+    + "\n"
+  );
+
+  # Waybar bell (`custom/notifications`, signal 8) and rofi menu for mako.
+  # mako has no control center: the list comes from makoctl (current plus
+  # history). `status` prints waybar JSON (bell or do-not-disturb);
+  # `refresh` makes waybar re-run it after the menu or dnd changed the mode.
+  # Unverified against the packaged mako: the JSON field names (id,
+  # app_name, summary, body; the jq below also accepts app-name).
+  noxNotify = pkgs.writeShellScriptBin "nox-notify" ''
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.gnugrep
+        pkgs.jq
+        pkgs.mako
+        pkgs.procps
+        pkgs.rofi
+        pkgs.systemd
+      ]
+    }:$PATH
+    dnd=do-not-disturb
+
+    # The process is `.waybar-wrapped` (pkill -x waybar never matched); only
+    # the main process: RTMIN+8 would end the modules' scripts
+    refresh() { systemctl --user kill --kill-whom=main -s SIGRTMIN+8 waybar.service || true; }
+
+    # JSON lines {id, app, summary, body} of `makoctl list` / `makoctl history`
+    entries() {
+      makoctl "$1" -j 2>/dev/null | jq -c '.[]? | {
+        id,
+        app: (.app_name // .["app-name"] // ""),
+        summary: (.summary // ""),
+        body: (.body // "")
+      }' 2>/dev/null || true
+    }
+
+    # The bell shows the do-not-disturb state only, no count (user,
+    # 2026-12-04: a count went stale until the next click)
+    status() {
+      if makoctl mode 2>/dev/null | grep -qx "$dnd"; then
+        icon=$(printf '')
+        cls=dnd
+      else
+        icon=$(printf '')
+        cls=on
+      fi
+      jq -nc --arg text "$icon" --arg class "$cls" --arg tip "Notifications" \
+        '{text: $text, class: $class, tooltip: $tip}'
+    }
+
+    pick() {
+      rofi -dmenu -i -theme /etc/xdg/rofi/config.rasi "$@"
+    }
+
+    menu() {
+      list=$(
+        entries list | jq -c '. + {kind: "visible"}'
+        entries history | jq -c '. + {kind: "history"}'
+      )
+      lines=$(printf '%s\n' "$list" | jq -rR 'fromjson?
+        | (if .kind == "history" then "[old] " else "" end)
+          + (if .app == "" then "" else .app + ": " end)
+          + (.summary | gsub("[\\n\\t]"; " "))')
+      choice=$(
+        {
+          printf 'Clear all\nToggle do not disturb\n'
+          if [ -n "$lines" ]; then printf '%s\n' "$lines"; fi
+        } | pick -format i -p Notifications
+      ) || exit 0
+      case "$choice" in
+        0)
+          makoctl dismiss -a -h
+          # makoctl cannot empty the history; a restart does
+          systemctl --user restart mako.service
+          ;;
+        1) makoctl mode -t "$dnd" ;;
+        *)
+          entry=$(printf '%s\n' "$list" | sed -n "$((choice - 1))p")
+          kind=$(printf '%s' "$entry" | jq -r .kind)
+          id=$(printf '%s' "$entry" | jq -r .id)
+          if [ "$kind" = visible ]; then
+            act=$(printf 'Open\nDismiss\n' | pick -p "$(printf '%s' "$entry" | jq -r .summary)") || exit 0
+            case "$act" in
+              Open) makoctl invoke -n "$id" ;;
+              Dismiss) makoctl dismiss -n "$id" ;;
+            esac
+          else
+            # Expired entries can't be addressed by makoctl: show the text
+            rofi -e "$(printf '%s' "$entry" | jq -r '.summary + "\n" + .body')" \
+              -theme /etc/xdg/rofi/config.rasi || true
+          fi
+          ;;
+      esac
+      refresh
+    }
+
+    case "''${1:-}" in
+      status) status ;;
+      refresh) refresh ;;
+      menu) menu ;;
+      dnd)
+        makoctl mode -t "$dnd"
+        refresh
+        ;;
+      *)
+        echo "usage: nox-notify status|menu|dnd|refresh" >&2
+        exit 2
+        ;;
+    esac
+  '';
   wpaperdConfig = toml.generate "wpaperd-wallpaper" cfg.wpaperd.settings;
   swaylockConfig = pkgs.writeText "swaylock-config" (
     lib.concatStrings (
@@ -71,7 +186,7 @@ in
     compositor = lib.mkOption {
       type = lib.types.nullOr (lib.types.enum [ "niri" ]);
       default = "niri";
-      description = "Compositor of dom0's desktop. `null`: none from NoX; bring your own (session, keybinds, window rules), see docs/compositor.md. Waybar, rofi, swaync, wpaperd, swaylock, foot and the GTK/Qt theme stay.";
+      description = "Compositor of dom0's desktop. `null`: none from NoX; bring your own (session, keybinds, window rules), see docs/compositor.md. Waybar, rofi, mako, wpaperd, swaylock, foot and the GTK/Qt theme stay.";
     };
     # Compositor hooks: shell snippets behind `nox-wm <command>`
     # (desktop/session.nix), used by vm-clip, close-guard, screenrec-full,
@@ -173,7 +288,7 @@ in
           lock.shade = "normal";
         }
       '';
-      description = "Desktop theme of dom0: colors, fonts and radii for niri, waybar, rofi, swaync, swaylock, foot and GTK/Qt, and the generated wallpaper and lock screen (nix/nox-branding.nix). Defaults to the fleet's `nox.theme` (vms.nix); set that one, so the VMs follow (a different value here only changes dom0 and warns). Single values stay overridable through the modules' options (e.g. nox.desktop.niri.settings, nox.desktop.wpaperd.settings).";
+      description = "Desktop theme of dom0: colors, fonts and radii for niri, waybar, rofi, mako, swaylock, foot and GTK/Qt, and the generated wallpaper and lock screen (nix/nox-branding.nix). Defaults to the fleet's `nox.theme` (vms.nix); set that one, so the VMs follow (a different value here only changes dom0 and warns). Single values stay overridable through the modules' options (e.g. nox.desktop.niri.settings, nox.desktop.wpaperd.settings).";
     };
     keyboard =
       lib.mapAttrs
@@ -260,17 +375,23 @@ in
       default = { };
       description = "niri's config as Nix attrs (home-manager's wayland.windowManager.niri.settings format), written to /etc/niri/config.kdl and validated at build time. NoX's binds are defaults per key: a bind with the same key under `binds` replaces the whole NoX bind, `\"Mod+Q\" = null` removes it.";
     };
-    swaync = {
-      enable = lib.mkEnableOption "swaync notifications";
+    mako = {
+      enable = lib.mkEnableOption "mako notifications";
       settings = lib.mkOption {
-        inherit (json) type;
+        type =
+          with lib.types;
+          attrsOf (oneOf [
+            bool
+            int
+            str
+          ]);
         default = { };
-        description = "swaync's config.json.";
+        description = "mako's top-level `key=value` options (mako(5)); booleans become 1/0.";
       };
-      style = lib.mkOption {
+      extraConfig = lib.mkOption {
         type = lib.types.lines;
         default = "";
-        description = "swaync's style.css.";
+        description = "Lines appended to mako's config after the top-level options: criteria sections like `[urgency=high]` or `[mode=do-not-disturb]`.";
       };
     };
     wpaperd = {
@@ -323,30 +444,24 @@ in
           ) "nox.desktop.niri.settings is set, but nox.desktop.compositor is null: ignored."
         );
     }
-    (lib.mkIf cfg.swaync.enable {
+    (lib.mkIf cfg.mako.enable {
       # at-spi2-core: no "AT-SPI: Error retrieving accessibility bus" noise
       environment = {
         systemPackages = [
-          pkgs.swaynotificationcenter
+          pkgs.mako
+          noxNotify
           pkgs.at-spi2-core
         ];
-        # Not under /etc/xdg/swaync: swaync takes its base style.css from
-        # XDG_CONFIG_DIRS (/etc/xdg first) and the user one (-s) on top; ours
-        # there would replace the base and leave only the overrides
-        etc."nox/swaync/config.json".source = swayncConfig;
-        etc."nox/swaync/style.css".source = swayncStyle;
+        etc."nox/mako/config".source = makoConfig;
       };
-      systemd.user.services.swaync = sessionService // {
-        description = "Swaync notification daemon";
-        documentation = [ "https://github.com/ErikReider/SwayNotificationCenter" ];
-        restartTriggers = [
-          swayncConfig
-          swayncStyle
-        ];
+      systemd.user.services.mako = sessionService // {
+        description = "Mako notification daemon";
+        documentation = [ "https://github.com/emersion/mako" ];
+        restartTriggers = [ makoConfig ];
         serviceConfig = {
           Type = "dbus";
           BusName = "org.freedesktop.Notifications";
-          ExecStart = "${lib.getExe pkgs.swaynotificationcenter} -c /etc/nox/swaync/config.json -s /etc/nox/swaync/style.css";
+          ExecStart = "${lib.getExe pkgs.mako} --config /etc/nox/mako/config";
           Restart = "on-failure";
         };
       };

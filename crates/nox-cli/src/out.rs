@@ -105,6 +105,68 @@ pub fn finish_quiet<T: Serialize>(command: &str, o: Outcome<T>) -> ExitCode {
     finish(command, o, |_| {})
 }
 
+/// Yes/no question: on a terminal `<question> [y/N] ` on stderr (stdin
+/// answers), else (menu, keybind) a rofi dialog with No (default) and Yes.
+/// Anything but a clear yes, or no rofi, is no.
+pub fn confirm(question: &str) -> bool {
+    use std::io::{BufRead, IsTerminal};
+    if std::io::stdin().is_terminal() {
+        eprint!("{question} [y/N] ");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut line);
+        return is_yes(&line);
+    }
+    let child = std::process::Command::new("rofi")
+        .args([
+            "-dmenu",
+            "-i",
+            "-no-custom",
+            "-p",
+            question,
+            "-theme",
+            "/etc/xdg/rofi/config.rasi",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    if let Some(mut pipe) = child.stdin.take() {
+        let _ = pipe.write_all(b"No\nYes\n");
+    }
+    child
+        .wait_with_output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "Yes")
+}
+
+/// Only y, Y or yes (any case) is a yes
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// The confirmation of a command that needs one unless `-y`. None: go on.
+/// Some(exit): the command ends here, `--json` without `--yes` (usage, no
+/// dialog) or not confirmed (cancelled, 130, "aborted")
+pub fn gate(command: &str, yes: bool, question: &str) -> Option<ExitCode> {
+    if yes {
+        return None;
+    }
+    let o = if json() {
+        Outcome::<()>::fail(
+            ErrorKind::Usage,
+            "--json needs --yes (the question needs a person)",
+        )
+    } else if confirm(question) {
+        return None;
+    } else {
+        Outcome::<()>::fail(ErrorKind::Cancelled, "aborted")
+    };
+    Some(finish_quiet(command, o))
+}
+
 /// A line for people: stdout, under --json stderr
 pub fn say(line: &str) {
     if json() {
@@ -131,6 +193,17 @@ pub fn child_stdout() -> Stdio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yes_answers() {
+        for y in ["y", "Y", "yes", "YES\n", " y "] {
+            assert!(is_yes(y), "{y:?}");
+        }
+        for n in ["", "n", "no", "yep", "ja"] {
+            assert!(!is_yes(n), "{n:?}");
+        }
+        assert!(gate("t", true, "q").is_none());
+    }
 
     #[test]
     fn outcomes() {

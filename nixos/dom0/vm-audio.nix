@@ -55,11 +55,43 @@ let
     inherit description;
     after = [ "pipewire.service" ];
     wants = [ "pipewire.service" ];
+    # protocol-pulse writes its pid file to $PULSE_RUNTIME_PATH, else to
+    # $XDG_RUNTIME_DIR/pulse: dom0's own pipewire-pulse's pid file (the
+    # sandbox below made that visible: read-only)
+    environment.PULSE_RUNTIME_PATH = "%t/nox-pulse-${name}";
     serviceConfig = {
       ExecStart = "${package}/bin/pipewire -c ${conf name quirk}";
       # the socket's directory, gone when the server stops
       RuntimeDirectory = "nox-pulse-${name}";
       Restart = "on-failure";
+      # Sandbox: it speaks pulse with the VMs.
+      # Unix sockets only (its own, dom0's pipewire, rtkit on the system
+      # bus for the realtime thread); no devices, no writes outside its
+      # runtime dir
+      PrivateUsers = true;
+      ProtectSystem = "strict";
+      ProtectHome = "read-only";
+      PrivateTmp = true;
+      PrivateDevices = true;
+      PrivateNetwork = true;
+      RestrictAddressFamilies = [ "AF_UNIX" ];
+      NoNewPrivileges = true;
+      CapabilityBoundingSet = "";
+      SystemCallFilter = [ "@system-service" ];
+      SystemCallArchitectures = "native";
+      RestrictNamespaces = true;
+      RestrictSUIDSGID = true;
+      LockPersonality = true;
+      MemoryDenyWriteExecute = true;
+      ProtectClock = true;
+      ProtectHostname = true;
+      ProtectKernelLogs = true;
+      ProtectKernelModules = true;
+      ProtectKernelTunables = true;
+      ProtectControlGroups = true;
+      ProtectProc = "invisible";
+      MemoryMax = "256M";
+      TasksMax = 64;
     };
   };
 in

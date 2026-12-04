@@ -18,6 +18,50 @@ let
   };
   usbip = config.boot.kernelPackages.usbip;
 
+  # `input eventN`: streams the raw events like cat, but grabs the device
+  # (EVIOCGRAB), so sys-usb's own kernel (VT keyboard, SysRq,
+  # Ctrl+Alt+Del) sees none of the keys forwarded to dom0. Ends as soon as
+  # the reader goes away (POLLERR/POLLHUP on stdout), not only at the next
+  # key, so a new stream of the same device can take the grab; while an old
+  # one still holds it, retry for 3 s
+  inputGrab = pkgs.writeCBin "input-grab" ''
+    #include <errno.h>
+    #include <fcntl.h>
+    #include <linux/input.h>
+    #include <poll.h>
+    #include <stdio.h>
+    #include <sys/ioctl.h>
+    #include <unistd.h>
+
+    int main(int argc, char **argv) {
+      if (argc != 2) return 2;
+      int fd = open(argv[1], O_RDONLY | O_CLOEXEC);
+      if (fd < 0) { perror("open"); return 1; }
+      int tries = 0;
+      while (ioctl(fd, EVIOCGRAB, 1) < 0) {
+        if (errno != EBUSY || ++tries > 30) { perror("EVIOCGRAB"); return 1; }
+        usleep(100000);
+      }
+      char buf[64 * sizeof(struct input_event)];
+      struct pollfd p[2] = { { fd, POLLIN, 0 }, { 1, 0, 0 } };
+      for (;;) {
+        if (poll(p, 2, -1) < 0) {
+          if (errno == EINTR) continue;
+          return 1;
+        }
+        if (p[1].revents) return 0;
+        if (!p[0].revents) continue;
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n <= 0) return n < 0;
+        for (ssize_t off = 0; off < n;) {
+          ssize_t w = write(1, buf + off, n - off);
+          if (w <= 0) return 1;
+          off += w;
+        }
+      }
+    }
+  '';
+
   # `usb-helper <command>`, called by dom0's `nox usb` and input proxy over RPC
   # (as `user`, with sudo where root is needed). Arguments are checked
   # strictly; dom0 is the only caller.
@@ -171,7 +215,12 @@ in
       case "''${args[0]:-}" in
         input)
           [[ "''${args[1]:-}" =~ ^event[0-9]+$ ]] || exit 2
-          exec ${pkgs.coreutils}/bin/cat "/dev/input/''${args[1]}"
+          # dom0's input proxy is the only reader: a new stream of the
+          # device means the old one is dead on dom0's side (proxy
+          # restarted), while its reader here still holds the grab and would
+          # notice only at the next event
+          ${pkgs.procps}/bin/pkill -x -f "${inputGrab}/bin/input-grab /dev/input/''${args[1]}" || true
+          exec ${inputGrab}/bin/input-grab "/dev/input/''${args[1]}"
           ;;
         bt-export) exec /run/wrappers/bin/sudo ${usbHelper}/bin/usb-helper bt-export ;;
         *)

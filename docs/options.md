@@ -676,7 +676,7 @@ signed integer
 
 
 
-Compositor of dom0’s desktop\. ` null `: none from NoX; bring your own (session, keybinds, window rules), see docs/compositor\.md\. Waybar, rofi, swaync, wpaperd, swaylock, foot and the GTK/Qt theme stay\.
+Compositor of dom0’s desktop\. ` null `: none from NoX; bring your own (session, keybinds, window rules), see docs/compositor\.md\. Waybar, rofi, mako, wpaperd, swaylock, foot and the GTK/Qt theme stay\.
 
 
 
@@ -1093,11 +1093,11 @@ attribute set of (boolean or floating point number or signed integer or absolute
 
 
 
-### nox\.desktop\.swaync\.enable
+### nox\.desktop\.mako\.enable
 
 
 
-Whether to enable swaync notifications\.
+Whether to enable mako notifications\.
 
 
 
@@ -1125,16 +1125,15 @@ true
 
 
 
-### nox\.desktop\.swaync\.settings
+### nox\.desktop\.mako\.settings
 
 
 
-swaync’s config\.json\.
-
+mako’s top-level ` key=value ` options (mako(5)); booleans become 1/0\.
 
 
 *Type:*
-JSON value
+attribute set of (boolean or signed integer or string)
 
 
 
@@ -1149,11 +1148,11 @@ JSON value
 
 
 
-### nox\.desktop\.swaync\.style
+### nox\.desktop\.mako\.extraConfig
 
 
 
-swaync’s style\.css\.
+Lines appended to mako’s config after the top-level options: criteria sections like ` [urgency=high] ` or ` [mode=do-not-disturb] `\.
 
 
 
@@ -1177,7 +1176,7 @@ strings concatenated with “\\n”
 
 
 
-Desktop theme of dom0: colors, fonts and radii for niri, waybar, rofi, swaync, swaylock, foot and GTK/Qt, and the generated wallpaper and lock screen (nix/nox-branding\.nix)\. Defaults to the fleet’s ` nox.theme ` (vms\.nix); set that one, so the VMs follow (a different value here only changes dom0 and warns)\. Single values stay overridable through the modules’ options (e\.g\. nox\.desktop\.niri\.settings, nox\.desktop\.wpaperd\.settings)\.
+Desktop theme of dom0: colors, fonts and radii for niri, waybar, rofi, mako, swaylock, foot and GTK/Qt, and the generated wallpaper and lock screen (nix/nox-branding\.nix)\. Defaults to the fleet’s ` nox.theme ` (vms\.nix); set that one, so the VMs follow (a different value here only changes dom0 and warns)\. Single values stay overridable through the modules’ options (e\.g\. nox\.desktop\.niri\.settings, nox\.desktop\.wpaperd\.settings)\.
 
 
 
@@ -1281,7 +1280,7 @@ string
 
 
 
-Cursor theme (XCursor) of niri, the login screen, GTK/Qt apps in dom0 and the VMs’ apps over wprs\.
+Cursor theme (XCursor) of niri, GTK/Qt apps in dom0 and the VMs’ apps over wprs\.
 
 
 
@@ -1568,7 +1567,7 @@ theme.shade
 
 
 
-Theme (desktop/themes/\<name>\.nix): colors for niri, waybar, rofi, swaync, swaylock, foot, GTK/Qt, logo and wallpaper; icon theme\.
+Theme (desktop/themes/\<name>\.nix): colors for niri, waybar, rofi, mako, swaylock, foot, GTK/Qt, logo and wallpaper; icon theme\.
 
 
 
@@ -3171,7 +3170,7 @@ string
 
 
 
-Cursor theme (XCursor) of niri, the login screen, GTK/Qt apps in dom0 and the VMs’ apps over wprs\.
+Cursor theme (XCursor) of niri, GTK/Qt apps in dom0 and the VMs’ apps over wprs\.
 
 
 
@@ -3458,7 +3457,7 @@ theme.shade
 
 
 
-Theme (desktop/themes/\<name>\.nix): colors for niri, waybar, rofi, swaync, swaylock, foot, GTK/Qt, logo and wallpaper; icon theme\.
+Theme (desktop/themes/\<name>\.nix): colors for niri, waybar, rofi, mako, swaylock, foot, GTK/Qt, logo and wallpaper; icon theme\.
 
 
 

@@ -510,6 +510,36 @@ in
           RuntimeDirectory = "nox-rpcd";
           Restart = "always";
           RestartSec = 2;
+          # Sandbox: it parses what the guests send.
+          # It needs only Unix sockets: its own, the relay's rpc-in sockets
+          # and, for the ask dialog (rofi), the session's Wayland socket
+          ProtectSystem = "strict";
+          ProtectHome = "read-only";
+          PrivateTmp = true;
+          PrivateDevices = true;
+          PrivateNetwork = true;
+          RestrictAddressFamilies = [ "AF_UNIX" ];
+          NoNewPrivileges = true;
+          CapabilityBoundingSet = "";
+          SystemCallFilter = [
+            "@system-service"
+            "~@privileged @resources"
+          ];
+          SystemCallArchitectures = "native";
+          RestrictNamespaces = true;
+          RestrictRealtime = true;
+          RestrictSUIDSGID = true;
+          LockPersonality = true;
+          MemoryDenyWriteExecute = true;
+          ProtectClock = true;
+          ProtectHostname = true;
+          ProtectKernelLogs = true;
+          ProtectKernelModules = true;
+          ProtectKernelTunables = true;
+          ProtectControlGroups = true;
+          ProtectProc = "invisible";
+          MemoryMax = "512M";
+          TasksMax = 64;
         };
       };
     })

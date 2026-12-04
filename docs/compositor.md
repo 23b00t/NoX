@@ -15,7 +15,7 @@ generated config.
 
 ## What stays
 
-- waybar, rofi, swaync (notifications), wpaperd (wallpaper), swaylock (lock
+- waybar, rofi, mako (notifications), wpaperd (wallpaper), swaylock (lock
   screen with the NoX logo), foot, the GTK/Qt theme, cursor, plymouth
 - The session services start with `graphical-session.target`
 - The tools: `nox` (`nox run`), `vm-clip`, `vm-tray`, `vm-autostart`, `close-guard`,
@@ -26,7 +26,7 @@ generated config.
 
 - niri itself, `/etc/niri/config.kdl`, `nox.desktop.niri.settings` (ignored,
   with a warning), niri's portal config, `xwayland-satellite`
-- The default session (`services.displayManager.defaultSession`)
+- The session greetd starts (`services.greetd.settings.initial_session.command`)
 - All keybinds, window rules, outputs and workspaces (they lived in niri's
   config)
 - `niri-binds` (the keybinding viewer) and `terminal-tabs` (the login
@@ -37,13 +37,16 @@ generated config.
 A build warning lists the open points while `nox.desktop.wm` hooks are unset.
 
 1. **Session.** Enable the compositor and set
-   `services.displayManager.defaultSession`; sddm logs into it (autologin).
+   `services.greetd.settings.initial_session.command` (e.g. `"uwsm start
+   hyprland-uwsm.desktop"`); greetd logs into it at boot, agreety after a
+   logout.
    The compositor must start `graphical-session.target`, otherwise waybar,
-   swaync and wpaperd stay off (Hyprland: `programs.hyprland.withUWSM`,
+   mako and wpaperd stay off (Hyprland: `programs.hyprland.withUWSM`,
    session `hyprland-uwsm`).
-2. **Portals.** `xdg.portal` is on with the GTK portal; screen sharing and
-   the rest come from the compositor's portal (Hyprland's module adds its
-   own).
+2. **Portals.** dom0 has none (`xdg.portal.enable = false` in
+   dom0/base.nix: xdg-open goes by mimeapps, screen sharing talks to the
+   compositor directly). A compositor whose screen sharing needs its portal
+   turns them on with `lib.mkForce true` and its portal package.
 3. **Compositor hooks** (`nox.desktop.wm`): shell snippets behind
    `nox-wm <command>`.
 

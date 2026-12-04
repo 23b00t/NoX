@@ -47,18 +47,58 @@ let
     "SystemCallFilter=@system-service"
     # wprsc forbids itself the grant ioctls (wprs xen_shm), only narrows it
     "SystemCallFilter=seccomp"
+    "SystemCallFilter=~@privileged"
     "SystemCallArchitectures=native"
     "RestrictNamespaces=yes"
+    "RestrictSUIDSGID=yes"
     "LockPersonality=yes"
     "MemoryDenyWriteExecute=yes"
     "ProtectProc=invisible"
+    "ProtectClock=yes"
     "ProtectKernelTunables=yes"
     "ProtectKernelModules=yes"
     "ProtectControlGroups=yes"
     "MemoryMax=1G"
     # without it, it swaps instead of being killed (3.8 GB swap in the test)
     "MemorySwapMax=0"
+    # 14-18 threads seen (2026-12-02)
+    "TasksMax=64"
     "KillSignal=SIGKILL"
+  ];
+
+  # wprsc reaches the compositor only through a restricted socket
+  # (security-context-v1, nox-wl-sandbox): niri hides data control, layer
+  # shell, virtual keyboard/pointer, screencopy, foreign toplevel, output
+  # management and input method from it. One helper per VM (user unit
+  # nox-wl@<vm>, same sandbox as wprsc, but its own PID namespace is
+  # needless); it lives until the compositor goes away and serves every
+  # wprsc of that VM
+  wlSandbox = pkgs.callPackage ../../../nix/nox-wl-sandbox.nix { };
+  helperSandbox = lib.concatMapStringsSep " " (p: "-p ${p}") [
+    "PrivateUsers=yes"
+    "PrivateNetwork=yes"
+    "RestrictAddressFamilies=AF_UNIX"
+    "ProtectHome=tmpfs"
+    "ProtectSystem=strict"
+    "PrivateTmp=yes"
+    "PrivateDevices=yes"
+    "TemporaryFileSystem=/run:ro"
+    "NoNewPrivileges=yes"
+    "CapabilityBoundingSet="
+    "SystemCallFilter=@system-service"
+    "SystemCallFilter=~@privileged"
+    "SystemCallArchitectures=native"
+    "RestrictNamespaces=yes"
+    "RestrictSUIDSGID=yes"
+    "LockPersonality=yes"
+    "MemoryDenyWriteExecute=yes"
+    "ProtectProc=invisible"
+    "ProtectClock=yes"
+    "ProtectKernelTunables=yes"
+    "ProtectKernelModules=yes"
+    "ProtectControlGroups=yes"
+    "MemoryMax=64M"
+    "TasksMax=4"
   ];
 
   vmCases = lib.concatMapStrings (
@@ -120,20 +160,42 @@ let
     # log: journalctl --user -u wprsc@<vm>) in a sandbox: it parses what
     # the VM sends, so a hole in it must not reach dom0 (sandbox: let block
     # above)
+    # The restricted compositor socket of this VM (see wlSandbox above)
+    wlunit="nox-wl@$VM"
+    wlsock="$run/nox-wl/$VM/wayland.sock"
+    start_wl() {
+      if ! systemctl --user is-active --quiet "$wlunit"; then
+        systemctl --user reset-failed "$wlunit" 2>/dev/null || true
+        systemd-run --user --quiet --collect --unit="$wlunit" \
+          ${helperSandbox} \
+          -p BindReadOnlyPaths="$wayland" \
+          -p RuntimeDirectory="nox-wl/$VM" -p BindPaths="$run/nox-wl/$VM" \
+          -E WAYLAND_DISPLAY="$wayland" -E XDG_RUNTIME_DIR="$run" \
+          ${wlSandbox}/bin/nox-wl-sandbox --socket "$wlsock" --vm "$VM" \
+          9>&- || true
+      fi
+      for _ in $(seq 50); do
+        [ -S "$wlsock" ] && return 0
+        sleep 0.1
+      done
+      fail "restricted Wayland socket missing ($wlsock, journalctl --user -u $wlunit)"
+    }
+
     start_wprsc() {
       (
         ${pkgs.util-linux}/bin/flock 9
         for _ in $(seq 30); do
           systemctl --user is-active --quiet "$unit" && break
+          start_wl
           # App id prefix: niri's border rule per trust label matches it
           # (home/desktop/niri.nix `labelRules`), the title prefix shows the VM.
           # Fullscreen only via niri's keybinding, never on the app's request
           systemd-run --user --quiet --collect --unit="$unit" \
             ${wprscSandbox} \
-            -p BindReadOnlyPaths="$wayland" -p BindReadOnlyPaths="$sock" \
+            -p BindReadOnlyPaths="$wlsock" -p BindReadOnlyPaths="$sock" \
             "''${grantBind[@]}" \
             -p RuntimeDirectory="wprsc/$VM" -p BindPaths="$run/wprsc/$VM" \
-            -E WAYLAND_DISPLAY="$wayland" -E XDG_RUNTIME_DIR="$run" \
+            -E WAYLAND_DISPLAY="$wlsock" -E XDG_RUNTIME_DIR="$run" \
             -E XCURSOR_THEME=${lib.escapeShellArg cursor.name} \
             -E XCURSOR_SIZE=${toString cursor.size} \
             -E XCURSOR_PATH=/run/current-system/sw/share/icons \

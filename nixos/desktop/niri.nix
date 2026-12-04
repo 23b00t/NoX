@@ -515,28 +515,18 @@ let
 in
 {
   config = lib.mkIf (config.nox.desktop.compositor == "niri") {
-    programs.niri.enable = true;
+    programs.niri = {
+      enable = true;
+      # Its default puts nautilus on the bus for the gnome portal's file
+      # chooser; dom0 has no portals (dom0/base.nix)
+      useNautilus = false;
+    };
+    # What greetd starts at boot and after agreety (dom0/user.nix)
+    services.greetd.settings.initial_session.command =
+      lib.mkDefault "${config.programs.niri.package}/bin/niri-session";
     environment.etc."niri/config.kdl".source = niriConfig;
 
-    # programs.niri adds the gnome portal (screencasting) and gnome-keyring
-    # (Secret portal). niri's niri-portals.conf, plus the GTK file chooser:
-    # the gnome one needs nautilus, which dom0 does not have (niri docs,
-    # Important Software)
-    xdg.portal.config.niri = {
-      default = [
-        "gnome"
-        "gtk"
-      ];
-      "org.freedesktop.impl.portal.Access" = [ "gtk" ];
-      "org.freedesktop.impl.portal.Notification" = [ "gtk" ];
-      "org.freedesktop.impl.portal.Secret" = [ "gnome-keyring" ];
-      "org.freedesktop.impl.portal.FileChooser" = [ "gtk" ];
-    };
-
     environment.systemPackages = with pkgs; [
-      # niri starts Xwayland with it on demand
-      xwayland-satellite
-
       # Keybinding viewer: every bind of the merged niri config, searchable in rofi;
       # Enter runs the bind's action through niri
       (writeShellScriptBin "niri-binds" ''
@@ -588,6 +578,9 @@ in
         };
 
         niri.settings = base.settings // {
+          # No X11 in dom0: no xwayland-satellite
+          "xwayland-satellite".off = { };
+
           "screenshot-path" = "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png";
 
           # Defaults per bind: the user rebinds with the same key, or removes
@@ -610,6 +603,21 @@ in
             # appended after this list.
           ]
           ++ base.windowRules
+          # The mixer of the waybar volume icon (wiremix in foot)
+          ++ [
+            {
+              "window-rule"._children = [
+                { match._props."app-id" = "^nox-mixer$"; }
+                { "open-floating" = true; }
+                {
+                  "default-column-width"."fixed" = 900;
+                }
+                {
+                  "default-window-height"."fixed" = 600;
+                }
+              ];
+            }
+          ]
           # The user's login windows (nox.desktop.login): terminalTabs puts the
           # terminals into one tabbed full-width column itself (no window rule)
           ++ lib.optionals (login.terminalTabs != [ ]) [

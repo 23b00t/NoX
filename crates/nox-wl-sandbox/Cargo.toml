@@ -1,0 +1,11 @@
+[package]
+name = "nox-wl-sandbox"
+version = "0.1.0"
+description = "Restricted Wayland socket for a VM's wprsc (security-context-v1)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

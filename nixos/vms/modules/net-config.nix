@@ -171,8 +171,14 @@ in
 
       attachLate = mkOption {
         type = types.bool;
-        default = false;
-        description = "Create the domain without its uplink vif, so it boots in parallel with the backend instead of waiting for it; dom0's xen-links attaches the vif once the backend is ready. A VM behind an image domain (Tor) is still recognised as one (usb-links.nix `backendsOf`: no USB/IP).";
+        # Driver domains (sys-firewall, sys-vpn, sys-net) as backend: the
+        # domain is created at once and boots while the backend still does;
+        # until xen-links attaches the vif it has no network at all (the
+        # admin link is off with a relay). Not behind an image domain
+        # (Whonix-Gateway): irc waits for Tor
+        default = lib.hasPrefix "sys-" cfg.uplink.backend;
+        defaultText = literalExpression ''lib.hasPrefix "sys-" uplink.backend'';
+        description = "Create the domain without its uplink vif, so it boots in parallel with the backend instead of waiting for it; dom0's xen-links attaches the vif once the backend is ready. Also frees the VM from nox-sys.target at boot. A VM behind an image domain (Tor) is still recognised as one (usb-links.nix `backendsOf`: no USB/IP).";
       };
     };
   };

@@ -200,6 +200,40 @@ in
             RuntimeDirectory = "nox-relay";
             RuntimeDirectoryPreserve = true;
             ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/nox-relay/${name}.ready";
+            # Sandbox: it parses the guest's vchan
+            # stream as root. It keeps /dev/xen (vchan, grants, event
+            # channels), xenstore and xl; files only in its runtime dir; the
+            # sockets it serves under /run/user (owned by the dom0 user: DAC
+            # override) and /run/nox-rpcd
+            ProtectSystem = "strict";
+            ReadWritePaths = [
+              "/var/lib/xen"
+              "/var/log/xen"
+            ];
+            ProtectHome = "read-only";
+            PrivateTmp = true;
+            PrivateNetwork = true;
+            RestrictAddressFamilies = [ "AF_UNIX" ];
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = [
+              "CAP_DAC_OVERRIDE"
+              "CAP_DAC_READ_SEARCH"
+              "CAP_CHOWN"
+              "CAP_FOWNER"
+              "CAP_IPC_LOCK"
+            ];
+            SystemCallFilter = [ "@system-service" ];
+            SystemCallArchitectures = "native";
+            RestrictNamespaces = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            LockPersonality = true;
+            MemoryDenyWriteExecute = true;
+            ProtectClock = true;
+            ProtectHostname = true;
+            ProtectKernelLogs = true;
+            ProtectKernelModules = true;
+            ProtectControlGroups = true;
           };
           unitConfig.StartLimitIntervalSec = 0;
         }

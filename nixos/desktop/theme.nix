@@ -1,5 +1,5 @@
 # The desktop theme: colors, transparency, radii and fonts for niri, waybar,
-# rofi, swaync, swaylock, foot and GTK/Qt, plus the colors of the NoX logo
+# rofi, mako, swaylock, foot and GTK/Qt, plus the colors of the NoX logo
 # and wallpaper (`graphics`, nix/nox-branding.nix). The colors come from one
 # data file per theme in ./themes; nox.desktop.theme picks it (`name`) and
 # overrides single roles (`colors`, `graphics`, `labels`).
@@ -59,8 +59,7 @@ rec {
   # Transparency levels
   opacity = {
     surface = 0.8; # waybar modules, notifications
-    popup = 0.9; # swaync control center
-    launcher = 0.97; # all rofi menus; less see-through than popup
+    launcher = 0.97; # all rofi menus
     bar = 0.1; # waybar background (on black)
     shadow = 0.44;
     inactiveRing = 0.8;
@@ -75,7 +74,7 @@ rec {
   radius = 10;
   radiusInner = 6;
 
-  # Gap between windows (niri) and around floating panels (swaync)
+  # Gap between windows (niri) and between notification popups (mako)
   gap = 10;
 
   font = {
@@ -85,9 +84,9 @@ rec {
     lockSize = 18; # px, swaylock: "Verifying" fits inside the ring (radius 70)
   };
 
-  # swaync: popups and the control center (waybar bell)
+  # mako: notification popups
   notifications = {
-    width = 420; # px, control center
+    width = 420; # px, popup
     iconSize = 64;
     summarySize = 16; # px
     bodySize = 15; # px

@@ -63,7 +63,7 @@ types.submodule (
       name = mkOption {
         type = types.enum (map (lib.removeSuffix ".nix") (builtins.attrNames (builtins.readDir ./themes)));
         default = "nox";
-        description = "Theme (desktop/themes/<name>.nix): colors for niri, waybar, rofi, swaync, swaylock, foot, GTK/Qt, logo and wallpaper; icon theme.";
+        description = "Theme (desktop/themes/<name>.nix): colors for niri, waybar, rofi, mako, swaylock, foot, GTK/Qt, logo and wallpaper; icon theme.";
       };
       dark = mkOption {
         type = types.bool;
@@ -74,7 +74,7 @@ types.submodule (
         name = mkOption {
           type = types.str;
           default = "Bibata-Modern-Ice";
-          description = "Cursor theme (XCursor) of niri, the login screen, GTK/Qt apps in dom0 and the VMs' apps over wprs.";
+          description = "Cursor theme (XCursor) of niri, GTK/Qt apps in dom0 and the VMs' apps over wprs.";
         };
         size = mkOption {
           type = types.ints.positive;
