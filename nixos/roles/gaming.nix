@@ -459,7 +459,14 @@ in
         btop
         padPair
         splash
+        # The fleet cursor (nox.theme.cursor); no common-config here
+        (theme.cursorPackage pkgs)
       ];
+      # Steam (X11 in gamescope) picks its cursor theme from these
+      sessionVariables = {
+        XCURSOR_THEME = theme.cursor.name;
+        XCURSOR_SIZE = toString theme.cursor.size;
+      };
       etc."MangoHud/MangoHud.conf".text = ''
         fps
         frametime
