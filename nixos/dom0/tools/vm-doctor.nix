@@ -2,7 +2,8 @@
 # The checks live in nox-cli (crates/nox-cli/src/doctor.rs); this module
 # gives it its data (/etc/nox/registry.json `doctor`: per domain the unit,
 # relay domain, wprs and its grants, D-Bus, sound, Tor, uplink, clipboard
-# rule; the USB inventory) and the tools it calls.
+# rule, Xen domain name and configured memory; the USB inventory) and the
+# tools it calls.
 {
   lib,
   pkgs,
@@ -29,6 +30,32 @@ let
   # sys-usb's Xen domain, only on a machine with sys-usb (as `usb` below)
   hasSysUsb = (config.services.xen-usb.enable or false) && microvms ? sys-usb;
   usbDomain = (import ../../vms/usb-links.nix { inherit lib vmRegistry; }).domain;
+
+  # Memory range in MiB as the microvm.nix xen runner sets it (boot size to
+  # ceiling); null for a domain this machine does not run
+  xenName =
+    name:
+    if imageDomains ? ${name} then
+      imageDomains.${name}.domain
+    else
+      microvms.${name}.config.config.networking.hostName or "";
+  memoryOf =
+    name:
+    if imageDomains ? ${name} then
+      {
+        min = imageDomains.${name}.memory;
+        max = imageDomains.${name}.memory;
+      }
+    else if microvms ? ${name} then
+      let
+        m = microvms.${name}.config.config.microvm;
+      in
+      {
+        min = if m.hotplugMem != 0 then m.mem + m.hotpluggedMem else m.mem - m.initialBalloonMem;
+        max = m.mem + m.hotplugMem;
+      }
+    else
+      null;
 in
 {
   programs.nox.registry.doctor = {
@@ -48,6 +75,9 @@ in
       tor = imageDomains ? ${h.name} && h.name == "whonix-gateway";
       uplink = if h.nat or false then h.uplink or "sys-firewall" else "";
       clip = clipPolicy h;
+      # nox doctor `memory <vm>`: Xen's size (xl list) against the config
+      xen = xenName h.name;
+      memory = memoryOf h.name;
     }) hosts;
     # USB (modules/xen-usb.nix, vms/usb-links.nix): sys-usb's controllers and
     # the registry inventory, compared with what sys-usb and `nox usb` report

@@ -4,8 +4,8 @@
 # Providers are NetworkManager connections configured in the VM (WireGuard,
 # OpenVPN), stored on a volume, never in the repo. Killswitch: clients only
 # reach the outside through a tunnel interface (wg*/tun*), DNS only through
-# the tunnel's resolver (vms/modules/vpn-killswitch.nix, tested by
-# tests/sys-vpn-killswitch.nix). Plan: xen-migration.md "Phase 4: Neue VMs".
+# the tunnel's resolver (vms/modules/vpn-killswitch.nix). Plan:
+# xen-migration.md "Phase 4: Neue VMs".
 {
   lib,
   pkgs,

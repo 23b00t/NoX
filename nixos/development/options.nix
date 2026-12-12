@@ -48,5 +48,54 @@ in
       xenstored read the trace variables when they start). Turning it off
       deletes no existing logs.
     '';
+
+    e2e = {
+      enable = aid ''
+        `nox test`: end-to-end checks of the running system after an
+        update or a large change (scenarios: `nox test --list`). It drives the
+        live desktop: starts and stops the test VMs (`vms`), opens windows,
+        compares screenshots with the needles (`needles`) and overwrites
+        dom0's clipboard for a moment (saved and written back). Copies from the
+        first to the second test VM are allowed without dom0's question.
+        Run it only on a test machine.
+      '';
+      vms = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [
+          "disp"
+          "disp-office"
+        ];
+        description = "Up to two VMs of this machine that nox test may start, stop and fill with test files and clipboard text: use throwaway VMs (disposables). Without them only update-state runs; clipboard and copy need two.";
+      };
+      needles = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        example = lib.literalExpression "./tests/e2e/hp";
+        description = "Directory with this machine's reference screenshots (`<name>.png`, taken with `nox test --record`); they depend on the screen, the theme and the fonts, so they live in the machine's config. null: screenshot steps fail until recorded.";
+      };
+      webcam = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.submodule {
+            options = {
+              device = lib.mkOption {
+                type = lib.types.str;
+                description = "USB device name in the registry (`nox usb list`).";
+              };
+              vm = lib.mkOption {
+                type = lib.types.str;
+                description = "VM the camera may go to (its allowedOwners).";
+              };
+            };
+          }
+        );
+        default = null;
+        example = {
+          device = "webcam";
+          vm = "chat";
+        };
+        description = "Camera for the webcam scenario: attached to `vm` and detached again; the VM's run state and the camera's owner are restored. null: the scenario is skipped.";
+      };
+    };
   };
 }

@@ -2,7 +2,7 @@
 # through a tunnel interface (wg*/tun*), DNS only through the tunnel's
 # resolver (dnsmasq). Tunnels are NetworkManager connections; a dispatcher
 # script hands the tunnel's DNS servers to dnsmasq on up and takes them away
-# on down. Tested by tests/sys-vpn-killswitch.nix.
+# on down.
 {
   lib,
   pkgs,

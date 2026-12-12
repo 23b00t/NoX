@@ -12,6 +12,7 @@
 {
   lib,
   pkgs,
+  config,
   vmRegistry,
   ...
 }:
@@ -87,6 +88,16 @@ let
       done
     fi
     rm -f "$last"
+    ${lib.optionalString config.nox.dev.e2e.enable ''
+      # nox-test: a one-shot pick (<kind>\t<id>) that dom0's nox-test left
+      test="$XDG_RUNTIME_DIR/nox-screencast/$vm.test"
+      if [ -z "$pick" ] && [ -f "$test" ] && IFS=$'\t' read -r tkind tid <"$test"; then
+        for t in "''${targets[@]}"; do
+          case "$t" in "$tkind"$'\t'"$tid"$'\t'*) pick="$t" ;; esac
+        done
+      fi
+      rm -f "$test"
+    ''}
     if [ -z "$pick" ]; then
       if ! i="$(printf '%s\n' "''${targets[@]}" | cut -f3- |
         timeout 60 rofi -dmenu -i -no-custom -format i -theme /etc/xdg/rofi/config.rasi \

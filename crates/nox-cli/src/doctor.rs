@@ -91,6 +91,20 @@ pub struct Domain {
     /// allow / deny / warn (vm-clip's rule)
     #[serde(default)]
     pub clip: String,
+    /// Xen domain name (`xl list`)
+    #[serde(default)]
+    pub xen: String,
+    /// Configured memory in MiB (null: unknown)
+    #[serde(default)]
+    pub memory: Option<MemRange>,
+}
+
+/// A domain's configured memory in MiB: boot size to ceiling (memory
+/// hotplug grows a VM up to `max`; a fixed size has min = max)
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemRange {
+    pub min: u64,
+    pub max: u64,
 }
 
 #[derive(Deserialize)]
@@ -458,6 +472,77 @@ fn xen_errors(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `xl list` (short form; the long one hangs on oxenstored since Xen 4.22):
+/// Xen domain name -> memory in MiB
+pub fn parse_xl_list(s: &str) -> HashMap<String, u64> {
+    s.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let name = f.next()?;
+            f.next()?;
+            Some((name.to_string(), f.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// A domain's memory against its configured range: above the ceiling FAIL,
+/// more than SLACK below the boot size WARN (xl shows 1023 for 1024)
+pub fn memory_verdict(actual: u64, want: MemRange) -> (Stat, String) {
+    const SLACK: u64 = 16;
+    let range = if want.min == want.max {
+        format!("{} MiB", want.max)
+    } else {
+        format!("{}-{} MiB", want.min, want.max)
+    };
+    if actual > want.max {
+        (
+            Stat::Fail,
+            format!("{actual} MiB, above the configured {range} (balloon/hotplug)"),
+        )
+    } else if actual + SLACK < want.min {
+        (
+            Stat::Warn,
+            format!("{actual} MiB, below the configured {range} (xl mem-set?)"),
+        )
+    } else {
+        (Stat::Pass, format!("{actual} MiB (configured {range})"))
+    }
+}
+
+fn memory(t: &mut Table, running: &[Domain]) {
+    let want: Vec<(&Domain, MemRange)> = running
+        .iter()
+        .filter_map(|d| d.memory.filter(|_| !d.xen.is_empty()).map(|m| (d, m)))
+        .collect();
+    if want.is_empty() {
+        return;
+    }
+    let Some(list) = run("timeout", &["10", "sudo", "-n", "xl", "list"], None) else {
+        t.row(
+            Stat::Skip,
+            "memory",
+            "no `xl list` (sudo rule missing or xl hangs)",
+        );
+        return;
+    };
+    let actual = parse_xl_list(&list);
+    for (d, range) in want {
+        let check = format!("memory {}", d.name);
+        match actual.get(&d.xen) {
+            Some(&mib) => {
+                let (stat, detail) = memory_verdict(mib, range);
+                t.row(stat, &check, &detail);
+            }
+            None => t.row(
+                Stat::Skip,
+                &check,
+                &format!("{} not in `xl list` (stopping?)", d.xen),
+            ),
+        }
+    }
+}
+
 fn cut90(s: &str) -> String {
     cut(s, 90)
 }
@@ -683,6 +768,9 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
             None => {}
         }
     }
+
+    // --- memory per running domain: Xen's actual size against the config
+    memory(&mut t, &running);
 
     // --- network
     let mut direct_ip = String::new();
@@ -1086,11 +1174,7 @@ fn audio(t: &mut Table, all: &[Domain], running: &[Domain]) {
     for d in running.iter().filter(|d| d.audio) {
         let check = format!("audio {}", d.name);
         match probe(&d.name, "audio").as_str() {
-            "idle" => t.row(
-                Stat::Skip,
-                &check,
-                "pipewire not running",
-            ),
+            "idle" => t.row(Stat::Skip, &check, "pipewire not running"),
             "no-sink" => t.row(
                 Stat::Fail,
                 &check,
@@ -1178,9 +1262,10 @@ fn tor(t: &mut Table, all: &[Domain], running: &[Domain]) {
 
 /// The gateway's answer: the state of tor@default, or "active <seconds
 /// since Tor's start> <sdwdate yes|no> <last Bootstrapped line or ->".
-/// 100 % with sdwdate synced is PASS; 100 % without is WARN (Tor once
-/// reported 100 % from its saved state without a working circuit,
-/// 2026-10-12); below 100 % WARN in the first 5 minutes, FAIL after
+/// 100 % with sdwdate synced is PASS; 100 % without is WARN for the first
+/// 10 minutes, FAIL after (Tor once reported 100 % from its saved state
+/// without a working circuit, 2026-10-12; sdwdate needs that circuit);
+/// below 100 % WARN in the first 5 minutes, FAIL after
 pub fn tor_verdict(answer: &str) -> (Stat, String) {
     let mut f = answer.splitn(4, ' ');
     let state = f.next().unwrap_or("");
@@ -1202,9 +1287,15 @@ pub fn tor_verdict(answer: &str) -> (Stat, String) {
     };
     match pct {
         Some(100) if synced => (Stat::Pass, "Bootstrapped 100 %, sdwdate synced".into()),
-        Some(100) => (
+        Some(100) if age < 600 => (
             Stat::Warn,
-            "Bootstrapped 100 %, sdwdate not synced (yet): a working circuit is not proven".into(),
+            format!(
+                "Bootstrapped 100 %, sdwdate not synced yet (Tor started {age} s ago): a working circuit is not proven"
+            ),
+        ),
+        Some(100) => (
+            Stat::Fail,
+            format!("Bootstrapped 100 %, sdwdate not synced after {age} s: no working circuit"),
         ),
         _ if age < 300 => (Stat::Warn, format!("{shown}, Tor started {age} s ago")),
         Some(_) => (Stat::Fail, format!("{shown}, Tor running {age} s")),
@@ -1937,8 +2028,11 @@ mod tests {
     fn tor_answers() {
         let (s, _) = tor_verdict("active 900 yes Bootstrapped 100% (done): Done");
         assert_eq!(s, Stat::Pass);
-        let (s, _) = tor_verdict("active 900 no Bootstrapped 100% (done): Done");
+        let (s, _) = tor_verdict("active 300 no Bootstrapped 100% (done): Done");
         assert_eq!(s, Stat::Warn);
+        let (s, d) = tor_verdict("active 900 no Bootstrapped 100% (done): Done");
+        assert_eq!(s, Stat::Fail);
+        assert!(d.contains("900 s"), "{d}");
         let (s, d) = tor_verdict("active 60 no Bootstrapped 30% (loading_status): Loading");
         assert_eq!(s, Stat::Warn);
         assert!(d.contains("30%"), "{d}");
@@ -1949,6 +2043,33 @@ mod tests {
         assert!(d.contains("DisableNetwork"), "{d}");
         let (s, d) = tor_verdict("inactive");
         assert_eq!((s, d.as_str()), (Stat::Fail, "tor@default inactive"));
+    }
+
+    #[test]
+    fn memory_answers() {
+        let list = "Name                                        ID   Mem VCPUs\tState\tTime(s)
+Domain-0                                     0 12288     4     r-----    3499.6
+sys-firewall-vm                              3   512     2     -b----      56.4
+sys-net-vm                                   5  1023     2     -b----     370.2";
+        let m = parse_xl_list(list);
+        assert_eq!(m.get("sys-net-vm"), Some(&1023));
+        assert_eq!(m.get("Domain-0"), Some(&12288));
+        assert_eq!(m.len(), 3);
+        let fixed = MemRange {
+            min: 1024,
+            max: 1024,
+        };
+        assert_eq!(memory_verdict(1023, fixed).0, Stat::Pass);
+        assert_eq!(memory_verdict(1025, fixed).0, Stat::Fail);
+        assert_eq!(memory_verdict(512, fixed).0, Stat::Warn);
+        let hotplug = MemRange {
+            min: 2048,
+            max: 4096,
+        };
+        assert_eq!(memory_verdict(3000, hotplug).0, Stat::Pass);
+        let (s, d) = memory_verdict(5000, hotplug);
+        assert_eq!(s, Stat::Fail);
+        assert!(d.contains("2048-4096"), "{d}");
     }
 
     #[test]

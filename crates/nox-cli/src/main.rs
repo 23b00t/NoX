@@ -2,10 +2,10 @@
 //!
 //! The commands run here, one module each (src/manage.rs, usb.rs, …),
 //! except the ones that stay scripts: `update`/`rebuild` (dom0-update,
-//! update-all: the builder trust chain) and `clip` (vm-clip, a desktop
-//! keybinding); `ssh` execs ssh. `--json` (src/out.rs, crates/nox-api):
-//! one reply on stdout, for the commands that have data; the others refuse
-//! it.
+//! update-all: the builder trust chain), `clip` (vm-clip, a desktop
+//! keybinding) and `test` (nox-test, nox.dev.e2e); `ssh` execs ssh.
+//! `--json` (src/out.rs, crates/nox-api): one reply on stdout, for the
+//! commands that have data; the others refuse it.
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -363,6 +363,22 @@ enum Cmd {
         #[arg(long, conflicts_with = "ack")]
         mark: bool,
     },
+    /// End-to-end checks of the running system (nox.dev.e2e): starts and
+    /// stops the test VMs, exit 1 on a failure
+    Test {
+        /// Scenarios to run (default: all, in order)
+        #[arg(value_name = "SCENARIO")]
+        scenarios: Vec<String>,
+        /// Take the reference screenshots instead of comparing
+        #[arg(long)]
+        record: bool,
+        /// Directory with the reference screenshots (default: from the config)
+        #[arg(long, value_name = "DIR")]
+        needles: Option<OsString>,
+        /// List the scenarios
+        #[arg(long, conflicts_with_all = ["record", "needles", "scenarios"])]
+        list: bool,
+    },
     /// Run a VM from an older system generation or its mark (configuration, not data)
     #[command(
         after_help = "Without --gen/--mark/--unmark/--reset: the generations (and the mark) with a runner for VM.\n\
@@ -611,9 +627,9 @@ struct Pick {
 
 #[derive(Subcommand)]
 enum Clip {
-    /// dom0 clipboard into the focused VM
+    /// The focused window's clipboard (its VM or dom0) into dom0's store (Mod+Alt+C)
     Copy,
-    /// Focused VM's clipboard into dom0
+    /// dom0's store into the focused window's clipboard (Mod+Alt+V)
     Paste,
 }
 
@@ -960,6 +976,7 @@ fn has_json(cmd: &Cmd) -> bool {
         | Cmd::Lab { .. }
         | Cmd::Input { .. }
         | Cmd::Doctor { .. }
+        | Cmd::Test { .. }
         | Cmd::Rollback { .. }
         | Cmd::Gc { .. } => true,
         Cmd::Printers { menu } => !menu,
@@ -1145,6 +1162,28 @@ fn main() -> ExitCode {
             } else {
                 doctor::run_doctor(verbose, mark)
             }
+        }
+        Cmd::Test {
+            scenarios,
+            record,
+            needles,
+            list,
+        } => {
+            let mut a: Vec<OsString> = Vec::new();
+            if list {
+                a.push("--list".into());
+            }
+            if record {
+                a.push("--record".into());
+            }
+            if let Some(dir) = needles {
+                a.extend(["--needles".into(), dir]);
+            }
+            if cli.json {
+                a.push("--json".into());
+            }
+            a.extend(scenarios.into_iter().map(OsString::from));
+            exec("nox-test", a)
         }
         Cmd::Rollback {
             vm,

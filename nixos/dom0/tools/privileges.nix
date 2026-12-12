@@ -147,8 +147,11 @@ in
         [
           # Level 2: nox gc, nox rollback (the confirmation is nox's)
           "/run/current-system/sw/bin/nox-priv *"
-          # nox doctor (Xen's log), nox disp (free memory before a start)
+          # nox doctor (Xen's log, `memory <vm>`: the short list only, the
+          # long form hangs on oxenstored), nox disp (free memory before a
+          # start)
           "${xl} dmesg"
+          "${xl} list"
           "${xl} info free_memory"
         ]
         # nox doctor and nox lab: does the domain run

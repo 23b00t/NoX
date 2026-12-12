@@ -40,8 +40,8 @@
       # The rest of the former config tree, as paths (step 1): `vms` holds
       # the infrastructure VMs (vms/<name>), the VM building blocks
       # (vms/modules/<module>.nix), store-groups.nix and usb-links.nix;
-      # `tests`
-      # the NixOS tests
+      # `tests` the checks a config can wire into its flake checks
+      # (compositor-none)
       lib = {
         vms = ./nixos/vms;
         # The VM schema (nox.vms, nox.images) and its adapter to the registry

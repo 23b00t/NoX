@@ -4,5 +4,6 @@
   imports = [
     ./options.nix
     ./timing.nix
+    ./e2e.nix
   ];
 }
