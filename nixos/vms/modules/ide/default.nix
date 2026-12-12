@@ -23,6 +23,7 @@ let
 in
 {
   imports = [
+    ./helix.nix
     ./nvim.nix
     ./steelix.nix
   ];
@@ -45,7 +46,7 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "steelix";
-      description = "Enabled editor that becomes EDITOR/VISUAL (e.g. nvim, steelix); null: the alphabetically first enabled one.";
+      description = "Enabled editor that becomes EDITOR/VISUAL (e.g. nvim, steelix, helix); null: the alphabetically first enabled one.";
     };
 
     editors = lib.mkOption {

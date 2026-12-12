@@ -41,7 +41,7 @@ nox = {
     };
     # your LazyVim config instead of the upstream starter
     services.ide.nvim.configRepo = "https://github.com/<you>/lazyvim.git";
-    # more editors side by side, e.g. steelix (Helix with Steel plugins)
+    # more editors side by side, e.g. steelix (Helix with Steel plugins), helix
     services.ide.steelix.enable = true;
     # zsh (NoX: plain zsh with completion, suggestions, highlighting)
     services.zsh-env = {
@@ -460,6 +460,7 @@ module).
 | `nox doctor [-v\|-vv]` | built in (src/doctor.rs): smoke test of the running system (also WARNs when a relay still runs the config of an older generation, `nox restart <vm>`; starts nothing and only reads, except the clipboard round trip, which restores both clipboards); prints the result line and the failures with their details, `-v` every check, `-vv` every check with details |
 | `nox doctor --ack` | the kernel / `xl dmesg` errors the runs reported become known noise of this machine (no longer a failure; list in `~/.local/state/nox-doctor/errors-known`, delete a line to forget it) |
 | `nox doctor --mark` | marks the kernel / `xl dmesg` errors shown so far as seen: only this run moves the marker, every other run (`-v` too) shows the errors since the last `--mark` (first run: since boot) |
+| `nox test [scenario…] [--record] [--needles DIR] [--list]` | execs nox-test (only with `nox.dev.e2e`, `nixos/development/e2e.nix`): end-to-end checks of the running system on a test machine (starts and stops the test VMs, windows and screenshots against the needles, clipboard, copy, sound, microphone, video, screencast, webcam); exit 0 all passed, 1 a failure, 2 usage; logs in `~/.local/state/nox-test/<time>/` |
 | `nox rollback <vm> [--gen n\|mark \| --mark \| --unmark \| --reset] [-y]` | built in (src/rollback.rs): runner of an older system generation (or the VM's mark) as its `current`, VM restarted; holds over reboots until another system is activated (update, rebuild) or `--reset`. `--mark`: the VM's current runner as known good, one per VM, survives `nox gc`; `--unmark` drops it again (a rollback to the mark holds until `--reset`). `nox list` (ROLLBACK) and `nox doctor` (WARN) show rolled back VMs. Changes ask first unless `-y` (the listing never asks). Configuration only; data comes back with `nox backup restore` |
 | `nox gc [--keep n] [-n] [-y]` | built in (src/rollback.rs): old system generations, then GC; default keeps 3; asks first unless `-y` or `-n` |
 

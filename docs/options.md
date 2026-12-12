@@ -6,10 +6,10 @@ Generated from the option declarations (`nix build .#options-doc`); do not edit.
 
 | Role | Description | Defaults |
 | --- | --- | --- |
-| `browser` | Browsing. | `explorer = true`, `home = {"size":10000}`, `memory = 2048`, `memoryMax = 6144`, `storeGroup = desktop`, `vcpu = 4` |
+| `browser` | Browsing. | `explorer = yazi`, `home = {"size":10000}`, `memory = 2048`, `memoryMax = 6144`, `storeGroup = desktop`, `vcpu = 4` |
 | `config` | The config repo, the signing key and an editor (nox-config; nox-install sets it up). | `dbus = false`, `githubAgent = false`, `home = {"size":2048}`, `memory = 512`, `memoryMax = 2048`, `storeGroup = desktop` |
-| `desktop` | GUI apps over wprs with a file manager. | `explorer = true`, `home = {"size":10000}`, `memory = 2048`, `memoryMax = 4096`, `storeGroup = desktop`, `vcpu = 2` |
-| `dev` | Software development: editor, language tooling, zsh, zellij, yazi. | `explorer = true`, `githubAgent = true`, `home = {"size":20000}`, `memory = 2048`, `memoryMax = 8192`, `storeGroup = dev`, `vcpu = 2` |
+| `desktop` | GUI apps over wprs with a file manager. | `explorer = yazi`, `home = {"size":10000}`, `memory = 2048`, `memoryMax = 4096`, `storeGroup = desktop`, `vcpu = 2` |
+| `dev` | Software development: editor, language tooling, zsh, zellij, yazi. | `explorer = yazi`, `githubAgent = true`, `home = {"size":20000}`, `memory = 2048`, `memoryMax = 8192`, `storeGroup = dev`, `vcpu = 2` |
 | `gaming` | Games with the GPU passed through. | `backup = false`, `dbus = false`, `gpu = true`, `home = {"size":200000}`, `memory = 16384`, `vcpu = 8` |
 | `minimal` | Base system only; software comes in imperatively or from the VM's module. | `home = {"size":4096}`, `memory = 1024`, `memoryMax = 2048` |
 | `terminal` | Text-mode work in zellij. | `home = {"size":1024}`, `memory = 1024`, `storeGroup = desktop` |
@@ -32,6 +32,7 @@ Generated from the option declarations (`nix build .#options-doc`); do not edit.
 | `pdfarranger` | `pdfarranger` | PDF Arranger |
 | `pinta` | `pinta` | Pinta |
 | `telegram` | `telegram-desktop` | Telegram |
+| `thunar` | (the VM's module) | Thunar |
 | `vesktop` | `vesktop` | Vesktop |
 | `vlc` | `vlc` | VLC |
 | `zellij` | (the VM's module) | Zellij |
@@ -989,6 +990,86 @@ string
 
 
 
+### nox\.desktop\.mako\.enable
+
+
+
+Whether to enable mako notifications\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.mako\.extraConfig
+
+
+
+Lines appended to mako’s config after the top-level options: criteria sections like ` [urgency=high] ` or ` [mode=do-not-disturb] `\.
+
+
+
+*Type:*
+strings concatenated with “\\n”
+
+
+
+*Default:*
+
+```nix
+""
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.mako\.settings
+
+
+
+mako’s top-level ` key=value ` options (mako(5)); booleans become 1/0\.
+
+
+
+*Type:*
+attribute set of (boolean or signed integer or string)
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
 ### nox\.desktop\.niri\.settings
 
 
@@ -1086,85 +1167,6 @@ attribute set of (boolean or floating point number or signed integer or absolute
 
 ```nix
 { }
-```
-
-*Declared by:*
- - [nixos/desktop](../nixos/desktop)
-
-
-
-### nox\.desktop\.mako\.enable
-
-
-
-Whether to enable mako notifications\.
-
-
-
-*Type:*
-boolean
-
-
-
-*Default:*
-
-```nix
-false
-```
-
-
-
-*Example:*
-
-```nix
-true
-```
-
-*Declared by:*
- - [nixos/desktop](../nixos/desktop)
-
-
-
-### nox\.desktop\.mako\.settings
-
-
-
-mako’s top-level ` key=value ` options (mako(5)); booleans become 1/0\.
-
-
-*Type:*
-attribute set of (boolean or signed integer or string)
-
-
-
-*Default:*
-
-```nix
-{ }
-```
-
-*Declared by:*
- - [nixos/desktop](../nixos/desktop)
-
-
-
-### nox\.desktop\.mako\.extraConfig
-
-
-
-Lines appended to mako’s config after the top-level options: criteria sections like ` [urgency=high] ` or ` [mode=do-not-disturb] `\.
-
-
-
-*Type:*
-strings concatenated with “\\n”
-
-
-
-*Default:*
-
-```nix
-""
 ```
 
 *Declared by:*
@@ -2008,6 +2010,170 @@ config.nox.dev.enable
 
 
 
+### nox\.dev\.e2e\.enable
+
+
+
+` nox test `: end-to-end checks of the running system after an
+update or a large change (scenarios: ` nox test --list `)\. It drives the
+live desktop: starts and stops the test VMs (` vms `), opens windows,
+compares screenshots with the needles (` needles `) and overwrites
+dom0’s clipboard for a moment (saved and written back)\. Copies from the
+first to the second test VM are allowed without dom0’s question\.
+Run it only on a test machine\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+config.nox.dev.enable
+```
+
+*Declared by:*
+ - [nixos/development/options\.nix](../nixos/development/options.nix)
+
+
+
+### nox\.dev\.e2e\.needles
+
+
+
+Directory with this machine’s reference screenshots (` <name>.png `, taken with ` nox test --record `); they depend on the screen, the theme and the fonts, so they live in the machine’s config\. null: screenshot steps fail until recorded\.
+
+
+
+*Type:*
+null or absolute path
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+./tests/e2e/hp
+```
+
+*Declared by:*
+ - [nixos/development/options\.nix](../nixos/development/options.nix)
+
+
+
+### nox\.dev\.e2e\.vms
+
+
+
+Up to two VMs of this machine that nox test may start, stop and fill with test files and clipboard text: use throwaway VMs (disposables)\. Without them only update-state runs; clipboard and copy need two\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "disp"
+  "disp-office"
+]
+```
+
+*Declared by:*
+ - [nixos/development/options\.nix](../nixos/development/options.nix)
+
+
+
+### nox\.dev\.e2e\.webcam
+
+
+
+Camera for the webcam scenario: attached to ` vm ` and detached again; the VM’s run state and the camera’s owner are restored\. null: the scenario is skipped\.
+
+
+
+*Type:*
+null or (submodule)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+{
+  device = "webcam";
+  vm = "chat";
+}
+```
+
+*Declared by:*
+ - [nixos/development/options\.nix](../nixos/development/options.nix)
+
+
+
+### nox\.dev\.e2e\.webcam\.device
+
+
+
+USB device name in the registry (` nox usb list `)\.
+
+
+
+*Type:*
+string
+
+*Declared by:*
+ - [nixos/development/options\.nix](../nixos/development/options.nix)
+
+
+
+### nox\.dev\.e2e\.webcam\.vm
+
+
+
+VM the camera may go to (its allowedOwners)\.
+
+
+
+*Type:*
+string
+
+*Declared by:*
+ - [nixos/development/options\.nix](../nixos/development/options.nix)
+
+
+
 ### nox\.dev\.timing\.enable
 
 
@@ -2505,8 +2671,6 @@ null
 
 ### nox\.images\.\<name>\.apps\.\<name>\.x11
 
-
-
 Electron app over XWayland (` --ozone-platform=x11 `): a Wayland Electron window hidden to the tray can’t come back under wprs\. Default: false\.
 
 
@@ -2640,6 +2804,8 @@ false
 
 
 ### nox\.infra\.disp-backup\.enable
+
+
 
 NoX’s disp-backup VM (module nixos/vms/disp-backup)\.
 
@@ -4365,12 +4531,12 @@ string
 
 
 
-The VM has yazi (roles dev, desktop, browser): ` explorer ` in dom0 offers it\. Default: false\.
+File manager ` explorer ` (Mod+E in dom0) opens in the VM: yazi in foot (roles dev, desktop, browser) or Thunar (installed with its plugins, like ` apps.thunar `)\. Default: not offered\.
 
 
 
 *Type:*
-null or boolean
+null or one of “yazi”, “thunar”
 
 
 
