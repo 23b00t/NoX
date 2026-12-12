@@ -58,6 +58,7 @@ let
         pkgs.procps
         pkgs.rofi
         pkgs.systemd
+        pkgs.wl-clipboard
       ]
     }:$PATH
     dnd=do-not-disturb
@@ -94,20 +95,37 @@ let
       rofi -dmenu -i -theme /etc/xdg/rofi/config.rasi "$@"
     }
 
+    # Notification text: markup tags dropped, the basic entities decoded
+    # ([39] | implode: an apostrophe inside the single-quoted jq program)
+    plain='def plain: gsub("<[^>]*>"; "") | gsub("&lt;"; "<") | gsub("&gt;"; ">")
+      | gsub("&quot;"; "\"") | gsub("&apos;"; [39] | implode) | gsub("&amp;"; "&");'
+
+    # Copy a notification as text into dom0's clipboard: summary, an empty
+    # line, the body (only the body when there is no summary)
+    copy() {
+      printf '%s' "$1" | jq -j "$plain"'
+        (.summary | plain) as $s | (.body | plain) as $b
+        | if $s == "" then $b elif $b == "" then $s else $s + "\n\n" + $b end' \
+        | wl-copy
+    }
+
     menu() {
       list=$(
         entries list | jq -c '. + {kind: "visible"}'
         entries history | jq -c '. + {kind: "history"}'
       )
-      lines=$(printf '%s\n' "$list" | jq -rR 'fromjson?
-        | (if .kind == "history" then "[old] " else "" end)
-          + (if .app == "" then "" else .app + ": " end)
-          + (.summary | gsub("[\\n\\t]"; " "))')
+      # Three lines per entry: app and summary, then the first two non-empty
+      # lines of the body; entries end with NUL (-sep)
       choice=$(
         {
-          printf 'Clear all\nToggle do not disturb\n'
-          if [ -n "$lines" ]; then printf '%s\n' "$lines"; fi
-        } | pick -format i -p Notifications
+          printf 'Clear all\0Toggle do not disturb\0'
+          printf '%s\n' "$list" | jq -jR "$plain"'fromjson?
+            | [ (if .kind == "history" then "[old] " else "" end)
+                + (if .app == "" then "" else .app + ": " end)
+                + (.summary | plain | gsub("[\\n\\t]"; " ")) ]
+              + ([.body | plain | gsub("\t"; " ") | split("\n")[] | select(test("\\S"))] | .[:2])
+            | join("\n") + ([0] | implode)'
+        } | pick -format i -sep '\0' -eh 3 -p Notifications
       ) || exit 0
       case "$choice" in
         0)
@@ -121,15 +139,22 @@ let
           kind=$(printf '%s' "$entry" | jq -r .kind)
           id=$(printf '%s' "$entry" | jq -r .id)
           if [ "$kind" = visible ]; then
-            act=$(printf 'Open\nDismiss\n' | pick -p "$(printf '%s' "$entry" | jq -r .summary)") || exit 0
+            act=$(printf 'Open\nDismiss\nCopy\n' | pick -p "$(printf '%s' "$entry" | jq -r .summary)") || exit 0
             case "$act" in
               Open) makoctl invoke -n "$id" ;;
               Dismiss) makoctl dismiss -n "$id" ;;
+              Copy) copy "$entry" ;;
             esac
           else
-            # Expired entries can't be addressed by makoctl: show the text
-            rofi -e "$(printf '%s' "$entry" | jq -r '.summary + "\n" + .body')" \
-              -theme /etc/xdg/rofi/config.rasi || true
+            # Expired entries can't be addressed by makoctl: show or copy the text
+            act=$(printf 'Show\nCopy\n' | pick -p "$(printf '%s' "$entry" | jq -r .summary)") || exit 0
+            case "$act" in
+              Show)
+                rofi -e "$(printf '%s' "$entry" | jq -r '.summary + "\n" + .body')" \
+                  -theme /etc/xdg/rofi/config.rasi || true
+                ;;
+              Copy) copy "$entry" ;;
+            esac
           fi
           ;;
       esac

@@ -257,6 +257,14 @@ let
     exit 0
   '';
 
+  # The bell's menu (waybar, nox-notify in desktop/default.nix)
+  notifyBinds = lib.optionalAttrs config.nox.desktop.mako.enable {
+    "Mod+N" = {
+      _props."hotkey-overlay-title" = "Notifications";
+      "spawn-sh" = "pkill rofi || nox-notify menu";
+    };
+  };
+
   binds = base.binds // {
     # Replaces niri's built-in hotkey overlay (Mod+Shift+Slash)
     "Mod+Slash" = {
@@ -585,7 +593,7 @@ in
 
           # Defaults per bind: the user rebinds with the same key, or removes
           # one with `"Mod+Q" = null`
-          binds = lib.mapAttrs (_: lib.mkDefault) binds;
+          binds = lib.mapAttrs (_: lib.mkDefault) (binds // notifyBinds);
 
           _children = [
             {
