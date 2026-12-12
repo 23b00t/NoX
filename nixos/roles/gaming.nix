@@ -23,7 +23,12 @@ let
   # controller that paired with a console in between has lost its bond with
   # this machine: forget the controllers that are not connected, then pair
   # everything in pairing mode for 60 s (Just Works, no PIN; Steam's own
-  # agent stays the only one)
+  # agent stays the only one). Non-interactive bluetoothctl registers no
+  # agent, and without one bluez keeps the adapter not bondable: the pads
+  # end up paired but not bonded and bluez rejects their HID link
+  # (ClassicBondedOnly, kept at its default against CVE-2023-45866). So
+  # pad-pair makes the adapter pairable while it runs and restores the
+  # previous state on exit (Steam's agent may want it on)
   padPair = pkgs.writeShellApplication {
     name = "pad-pair";
     runtimeInputs = with pkgs; [
@@ -34,18 +39,23 @@ let
     text = ''
       # DualShock 4, DualSense (and Xbox) controllers announce themselves so
       pads() { bluetoothctl devices | awk 'index($0, "Wireless Controller") { print $2 }'; }
+      bonded() { bluetoothctl info "$1" | grep 'Bonded: yes' >/dev/null; }
 
       bluetoothctl power on >/dev/null
+      # Paired but not bonded (older pad-pair) can still show Connected: yes
       for mac in $(pads); do
-        if ! bluetoothctl info "$mac" | grep 'Connected: yes' >/dev/null; then
+        if ! bluetoothctl info "$mac" | grep 'Connected: yes' >/dev/null || ! bonded "$mac"; then
           bluetoothctl remove "$mac" >/dev/null
         fi
       done
 
       echo "pad-pair: hold PS + Share/Create until the light flashes (60 s, Ctrl+C ends)"
+      pairable=off
+      if bluetoothctl show | grep 'Pairable: yes' >/dev/null; then pairable=on; fi
+      bluetoothctl pairable on >/dev/null
       bluetoothctl --timeout 60 scan on >/dev/null &
       scan=$!
-      trap 'kill "$scan" 2>/dev/null || true' EXIT
+      trap 'kill "$scan" 2>/dev/null || true; bluetoothctl pairable "$pairable" >/dev/null || true' EXIT
       paired=0
       while kill -0 "$scan" 2>/dev/null; do
         for mac in $(pads); do
@@ -54,8 +64,12 @@ let
           if bluetoothctl --agent NoInputNoOutput pair "$mac" >/dev/null &&
             bluetoothctl trust "$mac" >/dev/null &&
             bluetoothctl connect "$mac" >/dev/null; then
-            paired=$((paired + 1))
-            echo "pad-pair: $mac connected"
+            if bonded "$mac"; then
+              paired=$((paired + 1))
+              echo "pad-pair: $mac connected"
+            else
+              echo "pad-pair: $mac paired but not bonded, bluez rejects its input"
+            fi
           fi
         done
         sleep 1
@@ -395,6 +409,12 @@ in
       # No blueman: gamepads pair in Steam's own Bluetooth dialog (its agent;
       # blueman-applet would register a second one) or with pad-pair
       blueman.enable = false;
+      # Steam reads gamepads over hidraw; its udev rules grant access with
+      # uaccess, which needs logind (this role runs seatd): without this
+      # the hidraw nodes stay root 0600 and paired pads do nothing
+      udev.extraRules = ''
+        KERNEL=="hidraw*", GROUP="input", MODE="0660"
+      '';
       pulseaudio.enable = false;
       pipewire = {
         enable = true;
