@@ -428,6 +428,7 @@ let
         ${config.nix.package}/bin/nix copy --derivation --from ssh-ng://${builderIp} \
           "''${pairs[@]#*=}" 2> >(${termFilter} >&2)
       done
+      [ "''${#others[@]}" = 0 ] || timing "derivations from the builder"
       # nix copy skips derivations dom0 already has (from earlier runs,
       # without this signature): their signature comes separately, or the
       # copy to the group builder rejects them. Once for all groups (the
@@ -435,6 +436,7 @@ let
       if [ "''${#alldrvs[@]}" -gt 0 ]; then
         ${config.nix.package}/bin/nix store copy-sigs --substituter ssh-ng://${builderIp} \
           -r --derivation "''${alldrvs[@]}" >/dev/null 2> >(${termFilter} >&2)
+        timing "signatures of the derivations"
       fi
       if [ "$started_builder" = 1 ] && [ "''${#others[@]}" -gt 0 ]; then
         # RAM for the app builders
@@ -458,6 +460,7 @@ let
         cut -f2 "$list" | xargs -r ${config.nix.package}/bin/nix path-info --sigs |
           ${pkgs.gawk}/bin/awk -v k=${lib.escapeShellArg "${signKeyName}:"} 'index($0, k) { print $1 }' |
           sort -u > "$signed"
+        timing "stop the builder, signed paths"
       fi
 
       # One group builder: start, hand over, build, fetch, stop

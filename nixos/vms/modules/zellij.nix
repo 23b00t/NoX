@@ -15,23 +15,12 @@
 let
   cfg = config.services.zellij-env;
   # `zellij terminal` (the built-in GUI terminal, winit + EGL) dlopens
-  # wayland, xkbcommon, EGL and fontconfig by soname, but nixpkgs' zellij has
-  # none of them in its RUNPATH ("The wayland library could not be loaded").
-  # Added the way nixpkgs does it for alacritty. Drop this once nixpkgs'
-  # zellij ships these libs. `zellij terminal` additionally needs an EGL
-  # driver in the VM, i.e. registry `mesa = true`.
-  zellij = pkgs.zellij-unwrapped.overrideAttrs (old: {
-    postFixup = (old.postFixup or "") + ''
-      patchelf --add-rpath "${
-        lib.makeLibraryPath [
-          pkgs.fontconfig
-          pkgs.libglvnd
-          pkgs.libxkbcommon
-          pkgs.wayland
-        ]
-      }" $out/bin/zellij
-    '';
-  });
+  # wayland, xkbcommon, EGL and fontconfig by soname; nixpkgs' zellij has
+  # them in its RUNPATH now, so the cached package is used as is (the old
+  # overrideAttrs that added them rebuilt zellij from source in every group
+  # builder, ~15 min each, xmg 2026-12-12). `zellij terminal` additionally
+  # needs an EGL driver in the VM, i.e. registry `mesa = true`.
+  zellij = pkgs.zellij-unwrapped;
   dir = cfg.configDir;
   has = sub: dir != null && builtins.pathExists (dir + "/${sub}");
 
