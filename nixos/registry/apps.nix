@@ -77,6 +77,21 @@ in
       ];
     };
 
+    # File manager (GUI, next to yazi); the VM module thunar.nix installs it
+    # with plugins. No mimeType: dom0's directories must not open in a VM
+    thunar = app {
+      name = "Thunar";
+      genericName = "File Manager";
+      binary = "thunar";
+      icon = "org.xfce.thunar";
+      install = false;
+      categories = [
+        "System"
+        "FileTools"
+        "FileManager"
+      ];
+    };
+
     # Browsers
     firefox = app {
       package = "firefox";

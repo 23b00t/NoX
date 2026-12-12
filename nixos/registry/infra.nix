@@ -33,7 +33,7 @@ let
       storeGroup = "sys";
       uplink = null;
       disposable = true;
-      explorer = true;
+      explorer = "yazi";
     };
     # Firewall between the VMs and sys-net (Qubes model, driver domain):
     # serves `vm-fw` for every VM with the default uplink; routed to sys-net

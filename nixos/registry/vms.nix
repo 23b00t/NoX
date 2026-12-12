@@ -349,9 +349,14 @@ let
       description = "kali may test this VM's apps over the lab bridge (nox lab attach). Default: false.";
     };
     explorer = mkOption {
-      type = types.nullOr types.bool;
+      type = types.nullOr (
+        types.enum [
+          "yazi"
+          "thunar"
+        ]
+      );
       default = null;
-      description = "The VM has yazi (roles dev, desktop, browser): `explorer` in dom0 offers it. Default: false.";
+      description = "File manager `explorer` (Mod+E in dom0) opens in the VM: yazi in foot (roles dev, desktop, browser) or Thunar (installed with its plugins, like `apps.thunar`). Default: not offered.";
     };
     hostSSHKey = mkOption {
       type = types.nullOr types.str;

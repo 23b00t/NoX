@@ -34,6 +34,8 @@ in
     ../vms/modules/net-config.nix
     ../vms/modules/common-config.nix
     ../vms/modules/niri-vm.nix
+    # Thunar file manager, only in VMs with `apps.thunar` or `explorer = "thunar"` (needs noxVm)
+    ../vms/modules/thunar.nix
   ];
 
   options.nox.unfree = lib.mkOption {

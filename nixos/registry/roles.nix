@@ -34,7 +34,7 @@ in
       home.size = 20000;
       storeGroup = "dev";
       githubAgent = true;
-      explorer = true;
+      explorer = "yazi";
     };
     desktop = role "GUI apps over wprs with a file manager." ../roles/desktop.nix {
       memory = 2048;
@@ -42,7 +42,7 @@ in
       vcpu = 2;
       home.size = 10000;
       storeGroup = "desktop";
-      explorer = true;
+      explorer = "yazi";
     };
     browser = role "Browsing." ../roles/browser.nix {
       memory = 2048;
@@ -50,7 +50,7 @@ in
       vcpu = 4;
       home.size = 10000;
       storeGroup = "desktop";
-      explorer = true;
+      explorer = "yazi";
     };
     windows = role "Windows programs under wine (Bottles)." ../roles/windows.nix {
       memory = 2048;

@@ -64,8 +64,8 @@ let
       storeSize = v.store.size;
       storeMinFree = v.store.minFree;
       storeMaxFree = v.store.maxFree;
-      # explorer (dom0) lists the VMs with the "yazi" feature
-      features = if v.explorer == true then [ "yazi" ] else null;
+      # explorer (dom0) lists the VMs with an "explorer-<manager>" feature
+      features = if v.explorer != null then [ "explorer-${v.explorer}" ] else null;
       # a disposable (disposables.nix) has its base's apps installed, but no
       # desktop entries, tray starts or icons of its own
       apps = if v.disposableOf or null != null then null else appsEntry v;
