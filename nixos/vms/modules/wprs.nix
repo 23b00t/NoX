@@ -83,7 +83,11 @@ in
       "r /home/user/.config/systemd/user/wprsd.service"
     ];
     # PipeWire starts with the user manager (Sound below)
-    user.services.pipewire.wantedBy = lib.mkIf config.services.pipewire.enable [ "default.target" ];
+    user.services.pipewire = lib.mkIf config.services.pipewire.enable {
+      wantedBy = [ "default.target" ];
+      # Tunnel retries warn every second: errors only
+      environment.PIPEWIRE_DEBUG = "2,mod.pulse-tunnel:1";
+    };
   };
 
   # The fonts foot.ini names (theme.nix), also in VMs without common-config
@@ -109,6 +113,10 @@ in
     lib.mkIf (config.microvm.hypervisor == "xen" && !config.services.pulseaudio.enable)
       {
         enable = true;
+        # Tunnel recovery tore down its own new connection every second
+        package = pkgs.pipewire.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ./pipewire-pulse-tunnel-recovery.patch ];
+        });
         pulse.enable = true;
         wireplumber.enable = true;
         alsa.enable = lib.mkDefault false;

@@ -1,0 +1,15 @@
+--- a/src/modules/module-pulse-tunnel.c
++++ b/src/modules/module-pulse-tunnel.c
+@@ -513,10 +513,12 @@
+ 		pa_threaded_mainloop_lock(impl->pa_mainloop);
+ 	}
+ 	if (impl->pa_stream) {
++		pa_stream_set_state_callback(impl->pa_stream, NULL, NULL);
+ 		pa_stream_unref(impl->pa_stream);
+ 		impl->pa_stream = NULL;
+ 	}
+ 	if (impl->pa_context) {
++		pa_context_set_state_callback(impl->pa_context, NULL, NULL);
+ 		pa_context_disconnect(impl->pa_context);
+ 		pa_context_unref(impl->pa_context);
+ 		impl->pa_context = NULL;
