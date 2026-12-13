@@ -568,6 +568,12 @@ in
     max-silent-time = 3600;
   };
   systemd.sockets.nix-daemon.unitConfig.RequiresMountsFor = [ stateDir ];
+  # time-sync.target only after the first NTP sync: no clock step back mid-build
+  systemd.additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
+  systemd.services.systemd-time-wait-sync = {
+    wantedBy = [ "sysinit.target" ];
+    serviceConfig.TimeoutStartSec = "90s";
+  };
 
   # The balancer can only grow the VM as far as free Xen RAM allows; zram
   # absorbs eval peaks beyond that instead of the OOM killer. The size is

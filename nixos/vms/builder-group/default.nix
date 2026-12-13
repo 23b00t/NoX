@@ -177,6 +177,12 @@ in
     };
   };
   systemd.sockets.nix-daemon.unitConfig.RequiresMountsFor = [ stateDir ];
+  # time-sync.target only after the first NTP sync: no clock step back mid-build
+  systemd.additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
+  systemd.services.systemd-time-wait-sync = {
+    wantedBy = [ "sysinit.target" ];
+    serviceConfig.TimeoutStartSec = "90s";
+  };
 
   nix.settings = {
     # nox.builders.<name>.maxJobs/cores; default one job per 8 GB, at least 2

@@ -242,9 +242,10 @@ let
     fi
     # Up = booted through, not only sshd: nix-db-restore (before
     # multi-user.target) holds the Nix DB until then, and a nix command that
-    # comes earlier warns "SQLite database … is busy"
+    # comes earlier warns "SQLite database … is busy"; time-sync.target:
+    # the clock is synced, no step back during a build
     for _ in $(seq 120); do
-      ssh -o ConnectTimeout=5 ${builderIp} systemctl is-active --quiet multi-user.target >/dev/null 2>&1 && break
+      ssh -o ConnectTimeout=5 ${builderIp} 'systemctl is-active --quiet multi-user.target && systemctl is-active --quiet time-sync.target' >/dev/null 2>&1 && break
       if systemctl is-failed --quiet microvm@builder; then
         echo "dom0-update: the builder VM failed to start (journalctl -u microvm@builder)" >&2
         exit 1
@@ -474,7 +475,7 @@ let
         fi
         local up=0
         for _ in $(seq 120); do
-          ssh -o ConnectTimeout=5 "$b-vm" systemctl is-active --quiet multi-user.target >/dev/null 2>&1 && { up=1; break; }
+          ssh -o ConnectTimeout=5 "$b-vm" 'systemctl is-active --quiet multi-user.target && systemctl is-active --quiet time-sync.target' >/dev/null 2>&1 && { up=1; break; }
           # Not started at all (e.g. no memory for the domain): no point
           # in waiting out the loop
           if systemctl is-failed --quiet "microvm@$b"; then
