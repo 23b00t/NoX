@@ -6,10 +6,8 @@
 # node the app gets.
 #
 # Portals hand over file descriptors, which dom0's relayed bus can't carry:
-# the apps use the VM's own session bus (vchan-relay.nix), and
-# nox-bus-bridge passes notifications and the tray between it and dom0's
-# filtered bus (/tmp/ssh_dbus.sock; dom0's xdg-dbus-proxy still decides
-# what passes).
+# the apps use the VM's own session bus, with nox-bus-bridge passing
+# notifications and the tray to dom0 (bus-bridge.nix).
 {
   lib,
   pkgs,
@@ -22,8 +20,6 @@ let
   vmName = lib.removeSuffix "-vm" (config.networking.hostName or "");
   vm = vmRegistry.byName.${vmName} or { };
   enabled = vm.screenShare or false;
-  # dom0's filtered bus (registry `dbus`), else nothing to bridge
-  bridge = enabled && (vm.enableHostDbusForward or true);
   package = inputs.nox.packages.${pkgs.stdenv.hostPlatform.system}.nox-screencast;
   socket = "/run/nox-screencast.sock";
 
@@ -79,18 +75,6 @@ in
           ExecStart = "${package}/bin/nox-screencast-portal --socket ${socket} --receiver ${receiver}";
         };
       };
-      nox-bus-bridge = lib.mkIf bridge {
-        description = "Notifications and tray between the VM's session bus and dom0";
-        wantedBy = [ "default.target" ];
-        after = [ "dbus.socket" ];
-        requires = [ "dbus.socket" ];
-        serviceConfig = {
-          ExecStart = "${package}/bin/nox-bus-bridge --local unix:path=%t/bus --remote unix:path=/tmp/ssh_dbus.sock";
-          # dom0's side comes and goes with the relay
-          Restart = "always";
-          RestartSec = 2;
-        };
-      };
 
       # xdg-desktop-portal requires graphical-session.target; the VM's
       # graphical session is wprsd (nothing else here is wanted by the target)
@@ -114,8 +98,6 @@ in
       xdg-desktop-portal-gtk.environment = config.services.nox-rpc.guest.apps.environment;
     };
 
-    # Apps started from dom0 wait for the bridge (their tray and
-    # notifications go through it)
-    services.nox-rpc.guest.apps.after = lib.mkIf bridge [ "nox-bus-bridge.service" ];
+    services.nox-bus-bridge.enable = true;
   };
 }

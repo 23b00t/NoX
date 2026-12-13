@@ -392,6 +392,7 @@ in
     ./hardened-malloc.nix
     ./experimental.nix
     ./screencast.nix
+    ./open-links.nix
     ../development
     inputs.nox.nixosModules.relay
     inputs.nox.nixosModules.rpc
@@ -537,6 +538,10 @@ in
               # picks and sends the picture back on the same connection
               // lib.optionalAttrs (wprs && (vm.screenShare or false)) {
                 screencast = "/run/user/1000/nox-screencast/${name}.sock";
+              }
+              # links the VM hands on (open-links.nix)
+              // lib.optionalAttrs (wprs && (vm.links or false) && vmRegistry.links != null) {
+                open-url = "/run/user/1000/nox-open-url/${name}.sock";
               };
             listen =
               lib.optionalAttrs wprs {

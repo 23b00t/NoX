@@ -61,6 +61,8 @@ in
     inputs.nox.nixosModules.relay
     inputs.nox.nixosModules.rpc
     ./screencast.nix
+    ./bus-bridge.nix
+    ./open-links.nix
   ];
 
   config = lib.mkIf (config.microvm.hypervisor == "xen" && (githubAgent || dbus || wprs || ssh)) (
@@ -272,11 +274,14 @@ in
               XCURSOR_THEME = theme.cursor.name;
               # dom0's filtered bus where forwarded, else the VM's own
               # session bus: without one dconf can't save (Bottles closed
-              # every bottle it opened, win 2026-10-16). With screenShare the
-              # own bus too (portals pass fds), nox-bus-bridge carries
-              # notifications and the tray to dom0 (screencast.nix)
+              # every bottle it opened, win 2026-10-16). With screenShare or a
+              # browser the own bus too, nox-bus-bridge carries notifications
+              # and the tray to dom0 (bus-bridge.nix)
               DBUS_SESSION_BUS_ADDRESS =
-                if dbus && !screenShare then "unix:path=/tmp/ssh_dbus.sock" else "unix:path=/run/user/1000/bus";
+                if dbus && !config.services.nox-bus-bridge.enable then
+                  "unix:path=/tmp/ssh_dbus.sock"
+                else
+                  "unix:path=/run/user/1000/bus";
             };
           };
         };

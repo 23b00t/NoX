@@ -333,6 +333,11 @@ let
       default = null;
       description = "Apps in the VM may share a screen (portal ScreenCast, wprs VMs): dom0 asks every time which window or output of the whole desktop, in rofi, and sends only that picture. The VM's apps then use its own session bus; notifications and the tray still reach dom0 (nox-bus-bridge). Default: false.";
     };
+    links = mkOption {
+      type = types.nullOr types.bool;
+      default = null;
+      description = "http(s) links opened in the VM (xdg-open, `$BROWSER`) open in `nox.links.vm` instead; localhost links stay in the VM's own browser. Never for the target itself, its disposable, or sys-* VMs. Default: `nox.links.default`.";
+    };
     wprsSharedMemory = mkOption {
       type = types.nullOr types.bool;
       default = null;
@@ -442,6 +447,25 @@ in
         default = [ ];
         example = [ "whonix-gateway" ];
         description = "Domains that stay enabled in the minimal installation besides the fixed ones (nox-install: the Whonix-Gateway, whose image it downloads).";
+      };
+    };
+    links = {
+      vm = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "net";
+        description = "Where the VMs' http(s) links open (VM field `links`). With `hasDisposable` on that VM, dom0 asks on every link in a rofi menu: the VM (preselected) or its disposable `disp-<vm>`, which the first link boots and every further one opens a tab in; Esc or 30 s without a choice opens it nowhere. dom0 starts the target if it is down. No disposable itself. null: every VM opens its links itself.";
+      };
+      app = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "zen";
+        description = "App of the target (`apps.<id>`, also used in its disposable) that gets the link as its last argument. Needed with `vm`.";
+      };
+      default = mkOption {
+        type = types.bool;
+        default = true;
+        description = "`links` of the VMs that don't set it (nor their role).";
       };
     };
     theme = mkOption {

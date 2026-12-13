@@ -3005,6 +3005,94 @@ false
 
 
 
+### nox\.links\.app
+
+
+
+App of the target (` apps.<id> `, also used in its disposable) that gets the link as its last argument\. Needed with ` vm `\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"zen"
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.links\.default
+
+
+
+` links ` of the VMs that don’t set it (nor their role)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.links\.vm
+
+
+
+Where the VMs’ http(s) links open (VM field ` links `)\. With ` hasDisposable ` on that VM, dom0 asks on every link in a rofi menu: the VM (preselected) or its disposable ` disp-<vm> `, which the first link boots and every further one opens a tab in; Esc or 30 s without a choice opens it nowhere\. dom0 starts the target if it is down\. No disposable itself\. null: every VM opens its links itself\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"net"
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
 ### nox\.network\.adminPrefix
 
 
@@ -4743,6 +4831,30 @@ null
 
 
 
+### nox\.vms\.\<name>\.links
+
+
+
+http(s) links opened in the VM (xdg-open, ` $BROWSER `) open in ` nox.links.vm ` instead; localhost links stay in the VM’s own browser\. Never for the target itself, its disposable, or sys-\* VMs\. Default: ` nox.links.default `\.
+
+
+
+*Type:*
+null or boolean
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
 ### nox\.vms\.\<name>\.memPriority
 
 
@@ -5072,8 +5184,6 @@ null
 
 
 ### nox\.vms\.\<name>\.uplink
-
-
 
 Driver domain that serves the VM’s uplink (sys-firewall, sys-vpn, sys-net); null: offline\.
 

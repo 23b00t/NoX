@@ -129,6 +129,8 @@ let
           throw "NoX: the builder (nox.infra.builder) needs `builderKeys` in mkSystems: the directory with its keys, at least `allowed-signers` (NoX template/flake.nix)";
       vms = hostVms;
       imageDomains = domains.imagesOnHost;
+      # nox.links resolved (legacy.nix), null when off
+      inherit (domains) links;
       natIPs = map (vm: vm.ip) (builtins.filter (vm: vm.nat or false) hostVms);
       autostartNames = map (vm: vm.name) (builtins.filter (vm: vm.autostart or false) hostVms);
       dbusForwardParticipants = builtins.filter (vm: vm.enableHostDbusForward or true) hostVms;

@@ -93,8 +93,29 @@ let
   # Every machine has exactly one config VM (role config): the config repo
   # and the signing key live there, dom0-update and nox-install rely on it
   configVms = map (vm: vm.name) (builtins.filter (vm: (vm.role or null) == "config") vmRegistry.vms);
+  # nox.links: the target runs on this machine and has the app
+  inherit (vmRegistry) links;
+  linkProblem =
+    if links == null then
+      null
+    else if !links.known || !builtins.elem links.vm names then
+      "nox.links.vm = \"${links.vm}\" is no VM on this machine"
+    else if lib.hasPrefix "sys-" links.vm then
+      "nox.links.vm may not be a sys-* VM"
+    else if links.isDisposable then
+      "nox.links.vm = \"${links.vm}\" is a disposable: name its VM, dom0's menu offers the disposable (hasDisposable)"
+    else if links.appId == null then
+      "nox.links.app is needed with nox.links.vm"
+    else if links.app == null then
+      "nox.links.app = \"${links.appId}\" is not among the apps of ${links.vm}"
+    else
+      null;
 in
 [
+  {
+    assertion = linkProblem == null;
+    message = "registry (${host}): ${toString linkProblem}";
+  }
   {
     # address, tap vm<index> and MAC …:<index hex> follow from it
     assertion = sameIndex == { };

@@ -36,6 +36,29 @@ let
     in
     if apps == [ ] then null else map clean apps;
 
+  # nox.links: the target VM, its disposable (dom0's menu offers it next to
+  # the VM) and the app that opens the links there
+  linkTarget = cfg.links.vm;
+  linkVm = if linkTarget == null then null else cfg.vms.${linkTarget} or null;
+  linkDisp =
+    if linkTarget != null && cfg.vms ? "disp-${linkTarget}" then "disp-${linkTarget}" else null;
+  linkApp =
+    if linkVm == null || cfg.links.app == null then
+      null
+    else
+      (lib.mapAttrs appEntry (lib.filterAttrs (_: a: a.enable) (appsOf linkVm))).${cfg.links.app} or null;
+  # Which VMs hand their links on: never the target and its disposable, nor
+  # the sys-* VMs
+  forwardsLinks =
+    name: v:
+    linkTarget != null
+    && !(builtins.elem name [
+      linkTarget
+      linkDisp
+    ])
+    && !(lib.hasPrefix "sys-" name)
+    && (if v.links != null then v.links else cfg.links.default);
+
   vmEntry =
     name: v:
     clean {
@@ -77,6 +100,8 @@ let
       allowGitHubAgent = v.githubAgent;
       enableHostDbusForward = v.dbus;
       inherit (v) wprsSharedMemory microphone screenShare;
+      # only `true` is written
+      links = if forwardsLinks name v then true else null;
       copy =
         if v.copy == null then
           null
@@ -116,4 +141,23 @@ in
   images = entries imageEntry cfg.images;
   vmsOnHost = entries vmEntry (enabled cfg.vms);
   imagesOnHost = entries imageEntry (enabled cfg.images);
+  # null: links stay in their VMs. `known`/`app` = null: rules.nix fails
+  links =
+    if linkTarget == null then
+      null
+    else
+      {
+        vm = linkTarget;
+        known = linkVm != null;
+        isDisposable = (linkVm.disposable or null) == true;
+        # disp-<vm>: offered in dom0's menu (`nox disp --from <vm>`); null:
+        # no menu, the links open in the VM
+        disposable = linkDisp;
+        appId = cfg.links.app;
+        app =
+          if linkApp == null then
+            null
+          else
+            [ linkApp.binary ] ++ (if linkApp.args == null then [ ] else linkApp.args);
+      };
 }
