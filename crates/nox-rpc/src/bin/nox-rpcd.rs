@@ -19,10 +19,23 @@ use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Command, ExitCode};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+/// Calls one source may have open at once (each takes two threads): a guest
+/// must not use up the broker's threads (TasksMax in rpc.nix) for the others
+const MAX_PER_SOURCE: usize = 8;
+
+/// A taken call slot of a source; given back on drop
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -67,15 +80,38 @@ fn main() -> ExitCode {
         // One open question per source: a guest must not flood the user with
         // questions
         let asking = Arc::new(AtomicBool::new(false));
+        let active = Arc::new(AtomicUsize::new(0));
         threads.push(thread::spawn(move || {
-            for conn in listener.incoming().flatten() {
+            let name = domain.as_deref().unwrap_or(DOM0).to_string();
+            for conn in listener.incoming() {
+                let mut conn = match conn {
+                    Ok(c) => c,
+                    // Out of file descriptors and the like: wait, do not spin
+                    Err(e) => {
+                        eprintln!("{name}: accept: {e}");
+                        thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
+                };
+                if active.fetch_add(1, Ordering::SeqCst) >= MAX_PER_SOURCE {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    eprintln!("{name}: {MAX_PER_SOURCE} calls open, refusing another");
+                    let _ = conn.write_all(b"error busy\n");
+                    continue;
+                }
+                let slot = Slot(Arc::clone(&active));
                 let (cfg, domain, asking) = (Arc::clone(&cfg), domain.clone(), Arc::clone(&asking));
-                thread::spawn(move || {
-                    let name = domain.as_deref().unwrap_or(DOM0).to_string();
+                let who = name.clone();
+                // A failed spawn drops the closure and with it the slot
+                let spawned = thread::Builder::new().spawn(move || {
+                    let _slot = slot;
                     if let Err(e) = handle(conn, domain.as_deref(), &cfg, &asking) {
-                        eprintln!("{name}: {e}");
+                        eprintln!("{who}: {e}");
                     }
                 });
+                if let Err(e) = spawned {
+                    eprintln!("{name}: cannot start a handler: {e}");
+                }
             }
         }));
     }
@@ -236,7 +272,7 @@ fn handle(
     // copy that grows past its allowance is cut off: the target gets a
     // broken tar and keeps nothing
     let (conn_r, remote_w) = (conn.try_clone()?, remote.try_clone()?);
-    let up = thread::spawn(move || {
+    let up = thread::Builder::new().spawn(move || {
         let r = match limit {
             Some(l) => pipe_limited(&conn_r, &remote_w, l),
             None => pipe(&conn_r, &remote_w),
@@ -247,7 +283,7 @@ fn handle(
             Shutdown::Both
         });
         r
-    });
+    })?;
     let down = pipe(&remote, &conn);
     let _ = conn.shutdown(Shutdown::Write);
     match up.join().unwrap_or(Ok(0)) {

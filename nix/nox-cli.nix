@@ -3,25 +3,11 @@
   rustPlatform,
   installShellFiles,
 }:
-rustPlatform.buildRustPackage {
+import ./crate.nix { inherit lib rustPlatform; } {
   pname = "nox-cli";
-  version = "0.1.0";
-  src = lib.fileset.toSource {
-    root = ../.;
-    fileset = lib.fileset.unions [
-      ../Cargo.toml
-      ../Cargo.lock
-      ../crates
-    ];
-  };
-  cargoLock.lockFile = ../Cargo.lock;
-  cargoBuildFlags = [
-    "-p"
+  crates = [
     "nox-cli"
-  ];
-  cargoTestFlags = [
-    "-p"
-    "nox-cli"
+    "nox-api"
   ];
   nativeBuildInputs = [ installShellFiles ];
   postInstall = ''

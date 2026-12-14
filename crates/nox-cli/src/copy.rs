@@ -188,8 +188,9 @@ fn summary(from: Option<&str>, paths: &[OsString]) -> Result<String, Error> {
 }
 
 /// Packs (dom0's paths or the guest's through `send`) into the broker's
-/// `copy`; its answer
-fn transfer(split: &Split, max: Option<u64>) -> Result<String, Error> {
+/// `copy`; its answer, and whether the packer exited 0 (tar skips files it
+/// cannot read and still writes a whole archive)
+fn transfer(split: &Split, max: Option<u64>) -> Result<(String, bool), Error> {
     let mut pack = match &split.from {
         None => Command::new("nox-pack")
             .args(&split.paths)
@@ -218,8 +219,10 @@ fn transfer(split: &Split, max: Option<u64>) -> Result<String, Error> {
             return Err(spawn_err("nox-rpc", e));
         }
     };
-    let _ = pack.wait();
-    answer.map_err(|e| spawn_err("nox-rpc", e))
+    let packed = pack.wait().is_ok_and(|s| s.success());
+    answer
+        .map(|a| (a, packed))
+        .map_err(|e| spawn_err("nox-rpc", e))
 }
 
 /// `rm -rf`: files, symlinks and directory trees; missing paths are fine.
@@ -282,7 +285,7 @@ fn run_inner(req: &Req) -> Result<(Outcome<CopyReport>, String), Error> {
             format!("{summary} -> {} (nothing sent)", split.to),
         ));
     }
-    let answer = transfer(&split, req.max)?;
+    let (answer, packed) = transfer(&split, req.max)?;
     if !answer.starts_with("ok") {
         let msg = if answer.is_empty() {
             "no answer from the broker".into()
@@ -290,6 +293,12 @@ fn run_inner(req: &Req) -> Result<(Outcome<CopyReport>, String), Error> {
             answer
         };
         return Err(err(ErrorKind::Failed, msg));
+    }
+    if !packed {
+        return Err(err(
+            ErrorKind::Failed,
+            format!("{answer}, but packing failed: not everything was sent, nothing removed"),
+        ));
     }
     report.sent = true;
     report.answer = Some(answer.clone());

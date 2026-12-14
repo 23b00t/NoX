@@ -136,6 +136,12 @@ let
         exit 1
       fi
       p="''${p%/}"
+      # tar skips what it cannot read and still writes a whole archive:
+      # refuse before anything is sent (a move would remove it)
+      if ! bad="$(find "$p" \( \( -type f ! -readable \) -o \( -type d \( ! -readable -o ! -executable \) \) \) -print -quit 2>&1)" || [ -n "$bad" ]; then
+        echo "nox-pack: cannot read ''${bad:-$p}" >&2
+        exit 1
+      fi
       entries=$((entries + $(find "$p" | wc -l)))
       bytes=$((bytes + $(find "$p" -type f -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')))
       # One line each, printable, at most 60 characters
@@ -179,35 +185,44 @@ let
       echo "-> $target (nothing sent)"
       exit 0
     fi
-    # The target answers "ok: ..." or "error: ..."
-    answer="$(${noxPack}/bin/nox-pack "$@" | ${exe "nox-rpc"} copy "$target")" || true
+    # The target answers "ok: ..." or "error: ..."; a failed nox-pack (a
+    # file vanished or became unreadable while packing) leaves a mark in $st
+    st="$(mktemp)"
+    trap 'rm -f "$st"' EXIT
+    answer="$({ if ! ${noxPack}/bin/nox-pack "$@"; then echo failed >"$st"; fi; } | ${exe "nox-rpc"} copy "$target")" || true
     echo "$answer"
     [[ "$answer" == ok* ]] || exit 1
+    if [ -s "$st" ]; then
+      echo "vm-copy: packing failed, not everything was sent; nothing removed" >&2
+      exit 1
+    fi
     [ "$move" = 0 ] || rm -rf -- "$@"
   '';
 
-  # Guest handler `copy`: unpack into a scratch directory first (bsdtar
-  # refuses absolute and `..` paths and writing through symlinks), keep only
+  # Guest handler `copy`: unpack into a scratch directory first (GNU tar:
+  # tar only, a compressed or other archive format fails, so the broker's
+  # byte limit is the size on disk; it strips leading `/`, refuses `..`
+  # and does not write through symlinks from the archive), keep only
   # files and directories, then merge them into ~/Incoming/<source> without
   # overwriting anything: new names move in, directories merge (a repeated
   # copy of a folder brings its new files along), identical files are
   # skipped, a changed file or a file/directory clash gets a suffix. A
   # symlink in ~/Incoming is never followed. A stream cut off by the broker
-  # fails in bsdtar and leaves nothing.
+  # fails in tar and leaves nothing.
   copyHandler = ''
     PATH=${
       lib.makeBinPath [
         pkgs.coreutils
         pkgs.diffutils
         pkgs.findutils
-        pkgs.libarchive
+        pkgs.gnutar
       ]
     }
     dir="$HOME/Incoming/$source"
     mkdir -p "$dir"
     tmp="$(mktemp -d "$HOME/Incoming/.nox-copy.XXXXXX")"
     trap 'rm -rf "$tmp"' EXIT
-    if ! err="$(bsdtar -x -f - -C "$tmp" --no-same-owner --no-xattrs --no-acls --no-fflags 2>&1)"; then
+    if ! err="$(tar -x -f - -C "$tmp" --no-same-owner --no-same-permissions 2>&1)"; then
       echo "error: extracting failed: $(head -c 200 <<<"$err")"
       exit 1
     fi
@@ -282,7 +297,7 @@ let
     done
     [ "''${#paths[@]}" -gt 0 ] || { echo "error: no paths"; exit 1; }
     case "$mode" in
-      list) exec ${noxPack}/bin/nox-pack -l "''${paths[@]}" ;;
+      list) exec ${noxPack}/bin/nox-pack -l "''${paths[@]}" 2>&1 ;;
       pack) exec ${noxPack}/bin/nox-pack "''${paths[@]}" ;;
       remove) rm -rf -- "''${paths[@]}" && echo "ok: removed" ;;
       *) echo "error: mode list|pack|remove" ;;
@@ -539,7 +554,10 @@ in
           ProtectControlGroups = true;
           ProtectProc = "invisible";
           MemoryMax = "512M";
-          TasksMax = 64;
+          # Per source (the guests and dom0's socket): a listener and at most
+          # MAX_PER_SOURCE (8, nox-rpcd.rs) calls of two threads each; the
+          # rest for main and the ask dialogs
+          TasksMax = 64 + 17 * (builtins.length cfg.host.guests + 1);
         };
       };
     })

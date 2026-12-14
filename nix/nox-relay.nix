@@ -3,26 +3,8 @@
   rustPlatform,
   vchan-libs,
 }:
-rustPlatform.buildRustPackage {
+import ./crate.nix { inherit lib rustPlatform; } {
   pname = "nox-relay";
-  version = "0.1.0";
-  src = lib.fileset.toSource {
-    root = ../.;
-    fileset = lib.fileset.unions [
-      ../Cargo.toml
-      ../Cargo.lock
-      ../crates
-    ];
-  };
-  cargoLock.lockFile = ../Cargo.lock;
-  cargoBuildFlags = [
-    "-p"
-    "nox-relay"
-  ];
-  cargoTestFlags = [
-    "-p"
-    "nox-relay"
-  ];
   buildInputs = [ vchan-libs ];
 
   meta = {

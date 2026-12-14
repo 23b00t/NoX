@@ -17,6 +17,9 @@ in
     description = "Filtered host D-Bus proxy for VMs";
     wantedBy = [ "default.target" ];
 
+    # Notifications: only the freedesktop interface on its path. --talk
+    # would also open the daemon's own API on the same connection (mako's
+    # fr.emersion.Mako: history, actions of other notifications, modes)
     script = ''
       ${pkgs.coreutils}/bin/rm -f "$XDG_RUNTIME_DIR/vm-session-bus.sock"
 
@@ -25,7 +28,8 @@ in
         "$XDG_RUNTIME_DIR/vm-session-bus.sock" \
         --filter \
         --see=org.freedesktop.Notifications \
-        --talk=org.freedesktop.Notifications \
+        "--call=org.freedesktop.Notifications=org.freedesktop.Notifications.*@/org/freedesktop/Notifications" \
+        "--broadcast=org.freedesktop.Notifications=org.freedesktop.Notifications.*@/org/freedesktop/Notifications" \
         --see=org.kde.StatusNotifierWatcher \
         --talk=org.kde.StatusNotifierWatcher \
         --see=org.freedesktop.StatusNotifierWatcher \
