@@ -457,6 +457,7 @@ module).
 | `nox usb list\|attach\|detach\|allow-input …` | built in (src/usb.rs): the devices in sys-usb and their owners, attach one to a VM over USB/IP (registry `allowedOwners`; an input device asks first unless `-y`), take it back, let an input device into dom0 until it is unplugged; the service `vm-usb-auto` (`nox usb auto`) keeps the assignments (defaultOwner, VM restarts, unplugging), state in `/run/vm-usb` |
 | `nox input to <vm> [--bt] [-y]`, `nox input back [vm]` | built in (src/usb.rs): keyboard and mouse (registry `host-allow` devices the VM may own; `--bt` also the Bluetooth adapter) to a VM in one step (asks first unless `-y`), and back |
 | `nox lab list\|attach\|detach [vm]` | built in (src/lab.rs): a labTarget VM on sys-firewall's lab bridge while kali tests it |
+| `nox fetch` | built in (src/fetch.rs): the system at a glance, like fastfetch: NoX logo, machine (model, serial, BIOS), NixOS/kernel/Xen, generation (test activation, reboot pending), config/NoX/nixpkgs commits, uptime, CPU, GPUs, memory (Xen and dom0), disk, VMs; only reads, never asks (without the sudo rule for `xl info`: the values from /sys and /proc) |
 | `nox doctor [-v\|-vv]` | built in (src/doctor.rs): smoke test of the running system (also WARNs when a relay still runs the config of an older generation, `nox restart <vm>`; starts nothing and only reads, except the clipboard round trip, which restores both clipboards); prints the result line and the failures with their details, `-v` every check, `-vv` every check with details |
 | `nox doctor --ack` | the kernel / `xl dmesg` errors the runs reported become known noise of this machine (no longer a failure; list in `~/.local/state/nox-doctor/errors-known`, delete a line to forget it) |
 | `nox doctor --mark` | marks the kernel / `xl dmesg` errors shown so far as seen: only this run moves the marker, every other run (`-v` too) shows the errors since the last `--mark` (first run: since boot) |
@@ -496,7 +497,7 @@ to parse it:
   `stopping`, `stopped`, `failed`, `unknown`): the unit runs exactly as long
   as the Xen domain, and reading it needs no sudo.
 - With data: `list`, `start`/`stop`/`restart`, `pull`, `copy`, `printers`
-  (not `--menu`), `mic`, `usb`, `input`, `lab`, `doctor`, `rollback`, `gc`,
+  (not `--menu`), `mic`, `usb`, `input`, `lab`, `doctor`, `fetch`, `rollback`, `gc`,
   `backup list|disks|close|prune -n`. The others (`run`, `exec`, `disp`,
   `ssh`, `clip`, `update`, `rebuild`, `xen`/`nix`/`root`, backup runs) refuse
   `--json`; `pull <vm> <file>` needs `-y` with it.
@@ -507,7 +508,8 @@ config's commit the system was built from (`mkSystems` sets
 `system.configurationRevision`; dom0 only; a build from a dirty tree or with
 `--override-input` has none: "configuration revision is unknown"). The NoX commit is the one in that commit's
 flake.lock: `git show <rev>:flake.lock | jq -r .nodes.nox.locked.rev` in the
-config repo.
+config repo; `nox fetch` shows both (the NoX commit from the registry section
+`fetch`).
 
 `nox help <command>`, `nox <command> --help` and `nox <command>… help` (e.g.
 `nox backup restore help`) describe each one. Bash

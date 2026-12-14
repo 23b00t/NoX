@@ -1,7 +1,7 @@
 # Password model of dom0's nox, three levels:
 # 1. no password: start, stop and restart of the registry's domains (polkit,
 #    exactly these units and verbs: nox start/stop/restart/disp/run/exec,
-#    printers), the read-only xl calls of nox doctor, disp and lab, and
+#    printers), the read-only xl calls of nox doctor, disp, fetch and lab, and
 #    nox lab attach/detach (sudo, exact command lines from the registry).
 #    nox exec/run/list/copy/pull/usb/input back need no root at all
 # 2. a confirmation, no password: nox gc, nox rollback (the root helper
@@ -149,10 +149,11 @@ in
           "/run/current-system/sw/bin/nox-priv *"
           # nox doctor (Xen's log, `memory <vm>`: the short list only, the
           # long form hangs on oxenstored), nox disp (free memory before a
-          # start)
+          # start), nox fetch (memory, threads, Xen version)
           "${xl} dmesg"
           "${xl} list"
           "${xl} info free_memory"
+          "${xl} info"
         ]
         # nox doctor and nox lab: does the domain run
         ++ map (d: "${xl} domid ${d}") (

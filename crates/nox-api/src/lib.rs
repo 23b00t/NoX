@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod backup;
 pub mod doctor;
+pub mod fetch;
 pub mod lab;
 pub mod printers;
 pub mod rollback;

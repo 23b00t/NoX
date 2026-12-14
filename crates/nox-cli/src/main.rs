@@ -16,6 +16,7 @@ use nox_api::{vm, ErrorKind};
 mod backup;
 mod copy;
 mod doctor;
+mod fetch;
 mod lab;
 mod manage;
 mod out;
@@ -348,6 +349,9 @@ enum Cmd {
         #[command(subcommand)]
         action: Input,
     },
+    /// The system at a glance (like fastfetch): machine, system, hardware,
+    /// VMs
+    Fetch,
     /// Smoke test of the running system (starts nothing, exit 1 on a
     /// failure): the result line and the failures with their details
     Doctor {
@@ -976,6 +980,7 @@ fn has_json(cmd: &Cmd) -> bool {
         | Cmd::Lab { .. }
         | Cmd::Input { .. }
         | Cmd::Doctor { .. }
+        | Cmd::Fetch
         | Cmd::Test { .. }
         | Cmd::Rollback { .. }
         | Cmd::Gc { .. } => true,
@@ -1156,6 +1161,7 @@ fn main() -> ExitCode {
             Input::To { vm, bt, yes } => usb::input_to(&vm, bt, yes),
             Input::Back { vm } => usb::input_back(vm.as_deref()),
         },
+        Cmd::Fetch => fetch::main(),
         Cmd::Doctor { verbose, ack, mark } => {
             if ack {
                 doctor::ack()

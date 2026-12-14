@@ -66,6 +66,8 @@ let
           # dom0 only, in the VMs it would change every system on each commit
           {
             system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
+            # NoX's commit in the config's flake.lock (nox fetch)
+            programs.nox.registry.fetch.nox = self.rev or self.dirtyRev or null;
           }
         ]
         ++ modules

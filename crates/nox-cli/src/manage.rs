@@ -267,7 +267,7 @@ fn list_text(l: &VmList) -> Vec<String> {
     lines
 }
 
-fn list_data(sel: &Sel) -> Result<VmList, Error> {
+pub fn list_data(sel: &Sel) -> Result<VmList, Error> {
     let domains = registry::domains().map_err(|e| err(ErrorKind::Failed, format!("{e:#}")))?;
     check_names(sel, &domains)?;
     Ok(status(&targets(sel, &domains)))

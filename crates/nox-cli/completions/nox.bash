@@ -14,7 +14,7 @@ _nox() {
   fi
   local cur=${COMP_WORDS[COMP_CWORD]} cmd=${COMP_WORDS[1]-} words="" i n=0
   if [ "$COMP_CWORD" -eq 1 ]; then
-    words="list ls start stop restart disp backup pull run exec ssh clip copy printers update rebuild usb input lab doctor rollback gc xen nix root help --json --help --version"
+    words="list ls start stop restart disp backup pull run exec ssh clip copy printers update rebuild usb input lab doctor fetch rollback gc xen nix root help --json --help --version"
     mapfile -t COMPREPLY < <(compgen -W "$words" -- "$cur")
     return
   fi
