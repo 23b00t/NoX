@@ -156,7 +156,9 @@ let
     # NOPASSWD rules for the commands below.
     if [ -t 0 ]; then
       sudo -v
-      while sleep 60; do sudo -n -v 2>/dev/null || exit; done &
+      # without the lock's fd 9: a `sleep` left over after the kill in
+      # cleanup would hold the lock for up to a minute
+      while sleep 60; do sudo -n -v 2>/dev/null || exit; done 9>&- &
       keepalive=$!
     fi
 
@@ -578,7 +580,13 @@ let
 
       # Every image the new system expects is here, else it isn't activated
       # (--builder, a builder that failed)
-      mapfile -t still < <("$ni" missing "$out")
+      # (a command substitution: a failing nox-image ends here, too)
+      if ! missing="$("$ni" missing "$out")"; then
+        echo "dom0-update: cannot tell which store images are missing, not activated" >&2
+        exit 1
+      fi
+      mapfile -t still <<<"$missing"
+      [ -n "$missing" ] || still=()
       if [ "''${#still[@]}" -gt 0 ]; then
         printf 'dom0-update: still missing: %s\n' "''${still[@]}" >&2
         echo "dom0-update: not activated" >&2

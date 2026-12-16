@@ -25,6 +25,7 @@ pub mod fetch;
 pub mod lab;
 pub mod printers;
 pub mod rollback;
+pub mod test;
 pub mod transfer;
 pub mod usb;
 pub mod vm;

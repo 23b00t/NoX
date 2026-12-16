@@ -382,7 +382,8 @@ fn parse_rec(line: &str) -> Rec {
             return Rec::Stored(n);
         }
     }
-    Rec::Text(line.to_string())
+    // disp-backup also reads an external disk: its text is untrusted
+    Rec::Text(out::untrusted(line))
 }
 
 fn rpc_backup() -> Command {

@@ -114,6 +114,12 @@ let
     case "$cmd" in
       list | missing)
         sys="''${1:-/run/current-system}"
+        # Every NoX system has the list (maybe empty): without it nothing
+        # can be told, which must not read as "nothing missing"
+        [ -r "$sys/etc/nox/images" ] || {
+          echo "nox-image: $sys has no etc/nox/images (not a NoX system, or collected)" >&2
+          exit 1
+        }
         while read -r dir path rest; do
           f="$(file_of "$dir" "$path")"
           if [ -e "$f" ]; then

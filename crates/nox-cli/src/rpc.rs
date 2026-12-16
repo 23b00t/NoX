@@ -5,19 +5,16 @@
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
+/// usb/usbip commands: binding or attaching a device takes seconds
+const COMMAND_SECS: u32 = 30;
+
 /// `nox-rpc --dom0 <service> <vm>` with `input` on stdin, killed after
-/// `timeout` seconds (coreutils `timeout`, as the scripts did); its stdout
-/// if it exited 0
-pub fn call(service: &str, vm: &str, input: &[u8], timeout: Option<u32>) -> Option<Vec<u8>> {
-    let mut cmd = match timeout {
-        Some(t) => {
-            let mut c = Command::new("timeout");
-            c.args([&t.to_string(), "nox-rpc"]);
-            c
-        }
-        None => Command::new("nox-rpc"),
-    };
-    let mut child = cmd
+/// `secs` seconds (coreutils `timeout`, as the scripts did; every call has
+/// one: a domain that accepts and never answers must not hang nox); its
+/// stdout if it exited 0
+pub fn call(service: &str, vm: &str, input: &[u8], secs: u32) -> Option<Vec<u8>> {
+    let mut child = Command::new("timeout")
+        .args([&secs.to_string(), "nox-rpc"])
         .args(["--dom0", service, vm])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -38,9 +35,10 @@ pub fn call(service: &str, vm: &str, input: &[u8], timeout: Option<u32>) -> Opti
 
 /// The command protocol of the `usb` and `usbip` services: the command as
 /// the first line in, the answer, then `exit <rc>` as the last line out.
-/// (answer, rc); None if the domain does not answer that way
+/// (answer, rc); None if the domain does not answer that way, or not within
+/// COMMAND_SECS
 pub fn command(vm: &str, service: &str, line: &str) -> Option<(String, i32)> {
-    let out = call(service, vm, format!("{line}\n").as_bytes(), None)?;
+    let out = call(service, vm, format!("{line}\n").as_bytes(), COMMAND_SECS)?;
     parse_command_answer(&String::from_utf8_lossy(&out))
 }
 

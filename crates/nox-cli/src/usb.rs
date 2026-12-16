@@ -571,7 +571,7 @@ fn say_answer(r: Option<(String, i32)>) -> bool {
     match r {
         Some((out, rc)) => {
             if !out.is_empty() {
-                out::say(&out);
+                out::say(&out::untrusted(&out));
             }
             rc == 0
         }

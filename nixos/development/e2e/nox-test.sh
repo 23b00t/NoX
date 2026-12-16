@@ -29,6 +29,7 @@ EOF
 
 record=0
 json=0
+list=0
 needles=$(jq -r '.needles // ""' "$config")
 selected=()
 while [ $# -gt 0 ]; do
@@ -43,12 +44,7 @@ while [ $# -gt 0 ]; do
       needles=$(realpath -m "$2")
       shift
       ;;
-    --list)
-      while read -r s; do
-        printf '%-14s %s\n' "$s" "$(sed -n '1s/^# [^:]*: //p' "$scenarios/$s.sh")"
-      done <"$scenarios/order"
-      exit 0
-      ;;
+    --list) list=1 ;;
     -h | --help)
       usage
       exit 0
@@ -61,6 +57,17 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$list" = 1 ]; then
+  while read -r s; do
+    printf '%s\t%s\n' "$s" "$(sed -n '1s/^# [^:]*: //p' "$scenarios/$s.sh")"
+  done <"$scenarios/order" | if [ "$json" = 1 ]; then
+    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], description: .[1]})'
+  else
+    awk -F'\t' '{ printf "%-14s %s\n", $1, $2 }'
+  fi
+  exit 0
+fi
 
 if [ ${#selected[@]} -eq 0 ]; then
   mapfile -t selected <"$scenarios/order"
@@ -145,7 +152,22 @@ wait_for() {
 
 rpc_ping() { [ "$(timeout 5 nox-rpc --dom0 ping "$1" 2>/dev/null)" = ok ]; }
 vm_active() { systemctl is-active --quiet "microvm@$1.service"; }
-xen_has() { timeout 10 sudo -n xl list 2>/dev/null | awk '{ print $1 }' | grep -qx "$1-vm"; }
+# xl_names: the Xen domains' names; fails (instead of an empty list) when
+# xl cannot be asked, e.g. no sudo rule
+xl_names() {
+  local out
+  out=$(timeout 10 sudo -n xl list 2>&1) || {
+    echo "sudo -n xl list failed: $out" >&2
+    return 1
+  }
+  printf '%s\n' "$out" | awk 'NR > 1 { print $1 }'
+}
+# xen_gone <vm>: no Xen domain <vm>-vm; false when xl cannot be asked
+xen_gone() {
+  local names
+  names=$(xl_names) || return 1
+  ! grep -qx "$1-vm" <<<"$names"
+}
 
 # vm_up <vm>: started (if not running) and answering rpc
 vm_up() {
@@ -156,8 +178,9 @@ vm_up() {
 # vm_down <vm>: stopped, unit inactive and the Xen domain gone
 vm_down() {
   if vm_active "$1"; then nox stop "$1" || return 1; fi
+  xl_names >/dev/null || return 1
   wait_for 60 sh -c "! systemctl is-active --quiet microvm@$1.service" &&
-    wait_for 30 sh -c "! timeout 10 sudo -n xl list 2>/dev/null | awk '{ print \$1 }' | grep -qx '$1-vm'"
+    wait_for 30 xen_gone "$1"
 }
 
 windows() { niri msg -j windows; }
@@ -212,8 +235,13 @@ expect_needle() {
     return 1
   }
   total=$((${size%x*} * ${size#*x}))
-  diff=$(magick compare -metric AE -fuzz "$fuzz%" "$shot" "$needle" "$run_dir/$name.diff.png" 2>&1 >/dev/null | cut -d' ' -f1)
-  diff=${diff%.*}
+  # AE comes as %g: 2.0736e+06 from 1 Mpixel on; awk reads that
+  diff=$(magick compare -metric AE -fuzz "$fuzz%" "$shot" "$needle" "$run_dir/$name.diff.png" 2>&1 >/dev/null |
+    awk 'NR == 1 && $1 ~ /^[0-9.e+]+$/ { printf "%d", $1 }')
+  [ -n "$diff" ] || {
+    echo "magick compare gave no pixel count"
+    return 1
+  }
   echo "$diff of $total pixels differ (fuzz $fuzz %, allowed $((total * permille / 1000)))"
   [ "$diff" -le $((total * permille / 1000)) ]
 }
@@ -357,6 +385,17 @@ for scenario in "${selected[@]}"; do
     # shellcheck source=/dev/null
     . "$scenarios/$scenario.sh"
   )
+  rc=$?
+  # A scenario that aborted (nounset, syntax error, …) has no fail row of
+  # its own, one without any step row ran nothing: both are failures
+  rows=$(awk -F'\t' -v s="$scenario" '$1 == s && $3 != "total" { n++; if ($3 == "fail") f = 1 }
+    END { print (f ? "fail" : n + 0) }' "$results")
+  if [ "$rows" != fail ] && { [ "$rc" -ne 0 ] || [ "$rows" = 0 ]; }; then
+    why="scenario aborted (rc=$rc, logs $run_dir/$scenario.*)"
+    [ "$rc" -ne 0 ] || why="scenario ran no step"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$scenario" "-" fail 0 "$why" >>"$results"
+    say "  fail          $why"
+  fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$scenario" "=" total "$(($(now_ms) - t0))" "" >>"$results"
 done
 total_ms=$(($(now_ms) - t_start))

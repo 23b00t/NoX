@@ -167,6 +167,27 @@ pub fn gate(command: &str, yes: bool, question: &str) -> Option<ExitCode> {
     Some(finish_quiet(command, o))
 }
 
+/// Text from a VM for the terminal: control characters (escape sequences,
+/// carriage returns, …) as `?`; newline and tab stay
+pub fn untrusted(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// One line of text from a VM: `untrusted`, and newline and tab as `?` too
+pub fn untrusted_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 /// A line for people: stdout, under --json stderr
 pub fn say(line: &str) {
     if json() {
@@ -203,6 +224,14 @@ mod tests {
             assert!(!is_yes(n), "{n:?}");
         }
         assert!(gate("t", true, "q").is_none());
+    }
+
+    #[test]
+    fn untrusted_text() {
+        let evil = "x\u{1b}]0;pwn\u{7}\nexit\t0\r\u{9b}2J";
+        assert_eq!(untrusted(evil), "x?]0;pwn?\nexit\t0??2J");
+        assert_eq!(untrusted_line(evil), "x?]0;pwn??exit?0??2J");
+        assert_eq!(untrusted("ok: 3 new\n"), "ok: 3 new\n");
     }
 
     #[test]

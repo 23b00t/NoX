@@ -497,7 +497,7 @@ to parse it:
   `stopping`, `stopped`, `failed`, `unknown`): the unit runs exactly as long
   as the Xen domain, and reading it needs no sudo.
 - With data: `list`, `start`/`stop`/`restart`, `pull`, `copy`, `printers`
-  (not `--menu`), `mic`, `usb`, `input`, `lab`, `doctor`, `fetch`, `rollback`, `gc`,
+  (not `--menu`), `mic`, `usb`, `input`, `lab`, `doctor`, `fetch`, `test`, `rollback`, `gc`,
   `backup list|disks|close|prune -n`. The others (`run`, `exec`, `disp`,
   `ssh`, `clip`, `update`, `rebuild`, `xen`/`nix`/`root`, backup runs) refuse
   `--json`; `pull <vm> <file>` needs `-y` with it.

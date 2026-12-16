@@ -25,13 +25,6 @@ pub fn valid_name(name: &str) -> bool {
     b.next().is_some_and(ok_first) && b.all(|c| ok_first(c) || c == b'.')
 }
 
-/// Control characters of an untrusted text as `?`
-pub fn printable(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
-}
-
 /// The valid `name<TAB>size` lines of a list answer
 pub fn parse_outbox(answer: &str) -> Vec<OutboxFile> {
     answer
@@ -88,7 +81,7 @@ pub fn parse_header(raw: &[u8]) -> Result<u64, String> {
     text.strip_prefix("ok ")
         .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|n| n.parse().ok())
-        .ok_or_else(|| printable(text))
+        .ok_or_else(|| out::untrusted_line(text))
 }
 
 /// Yes to the question: y/Y/j/J first
@@ -116,7 +109,7 @@ fn require_running(vm: &str) -> Result<(), Error> {
 fn list(key: &str) -> Result<Outbox, Error> {
     let vm = resolve(key)?.name;
     require_running(&vm)?;
-    let answer = rpc::call("pull", &vm, b"list\n", Some(20))
+    let answer = rpc::call("pull", &vm, b"list\n", 20)
         .ok_or_else(|| err(ErrorKind::Unavailable, format!("{vm} does not answer")))?;
     Ok(Outbox {
         vm,

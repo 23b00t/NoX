@@ -185,8 +185,9 @@ let
       echo "-> $target (nothing sent)"
       exit 0
     fi
-    # The target answers "ok: ..." or "error: ..."; a failed nox-pack (a
-    # file vanished or became unreadable while packing) leaves a mark in $st
+    # The target answers "ok: ...", "ok-partial: ..." (it dropped links or
+    # special files) or "error: ..."; a failed nox-pack (a file vanished or
+    # became unreadable while packing) leaves a mark in $st
     st="$(mktemp)"
     trap 'rm -f "$st"' EXIT
     answer="$({ if ! ${noxPack}/bin/nox-pack "$@"; then echo failed >"$st"; fi; } | ${exe "nox-rpc"} copy "$target")" || true
@@ -196,7 +197,12 @@ let
       echo "vm-copy: packing failed, not everything was sent; nothing removed" >&2
       exit 1
     fi
-    [ "$move" = 0 ] || rm -rf -- "$@"
+    [ "$move" = 1 ] || exit 0
+    if [[ "$answer" != ok:* ]]; then
+      echo "vm-copy: the target did not keep everything; nothing removed" >&2
+      exit 1
+    fi
+    rm -rf -- "$@"
   '';
 
   # Guest handler `copy`: unpack into a scratch directory first (GNU tar:
@@ -208,7 +214,9 @@ let
   # copy of a folder brings its new files along), identical files are
   # skipped, a changed file or a file/directory clash gets a suffix. A
   # symlink in ~/Incoming is never followed. A stream cut off by the broker
-  # fails in tar and leaves nothing.
+  # fails in tar and leaves nothing. Answer: "ok: …", "ok-partial: …" when
+  # links or special files were dropped (a move keeps its sources), "error:
+  # …" when an entry could not be put in place.
   copyHandler = ''
     PATH=${
       lib.makeBinPath [
@@ -221,13 +229,16 @@ let
     dir="$HOME/Incoming/$source"
     mkdir -p "$dir"
     tmp="$(mktemp -d "$HOME/Incoming/.nox-copy.XXXXXX")"
-    trap 'rm -rf "$tmp"' EXIT
+    trap 'rm -rf "$tmp" "$tmp.err"' EXIT
     if ! err="$(tar -x -f - -C "$tmp" --no-same-owner --no-same-permissions 2>&1)"; then
       echo "error: extracting failed: $(head -c 200 <<<"$err")"
       exit 1
     fi
     dropped="$(find "$tmp" -mindepth 1 ! -type f ! -type d -print -delete | wc -l)"
-    new=0 same=0 renamed=0
+    # tar keeps a directory's mode: a read-only one (e.g. from the store)
+    # cannot move to another parent nor be emptied by the trap
+    find "$tmp" -type d -exec chmod u+rwx -- {} +
+    new=0 same=0 renamed=0 failed=0
     merge() {
       local e name dest i
       for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
@@ -235,8 +246,11 @@ let
         name="''${e##*/}"
         dest="$2/$name"
         if ! [ -e "$dest" ] && ! [ -L "$dest" ]; then
-          mv -T -- "$e" "$dest"
-          new=$((new + 1))
+          if mv -T -- "$e" "$dest"; then
+            new=$((new + 1))
+          else
+            failed=$((failed + 1))
+          fi
         elif [ -d "$e" ] && [ -d "$dest" ] && ! [ -L "$dest" ]; then
           merge "$e" "$dest"
         elif [ -f "$e" ] && [ -f "$dest" ] && ! [ -L "$dest" ] && cmp -s -- "$e" "$dest"; then
@@ -254,13 +268,21 @@ let
             fi
             i=$((i + 1))
           done
-          mv -T -- "$e" "$dest.$i"
-          renamed=$((renamed + 1))
+          if mv -T -- "$e" "$dest.$i"; then
+            renamed=$((renamed + 1))
+          else
+            failed=$((failed + 1))
+          fi
         fi
       done
     }
-    merge "$tmp" "$dir"
+    merge "$tmp" "$dir" 2>"$tmp.err"
+    if [ "$failed" != 0 ]; then
+      echo "error: $failed of the entries could not be put into ~/Incoming/$source ($new new): $(head -c 200 "$tmp.err")"
+      exit 1
+    fi
     msg="ok: $new new"
+    [ "$dropped" = 0 ] || msg="ok-partial: $new new"
     [ "$renamed" = 0 ] || msg="$msg, $renamed changed (kept both, the new one with a suffix)"
     [ "$same" = 0 ] || msg="$msg, $same unchanged"
     msg="$msg in ~/Incoming/$source"

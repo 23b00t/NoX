@@ -18,7 +18,6 @@ use nox_api::printers::{Printer, Printers};
 use nox_api::{Error, ErrorKind};
 
 use crate::out::{self, err, Outcome};
-use crate::pull::printable;
 use crate::{registry, rpc, sys};
 
 const VM: &str = "sys-print";
@@ -33,7 +32,7 @@ fn parse_rows(answer: &str) -> Vec<Printer> {
         .skip(1)
         .filter(|l| !l.is_empty())
         .map(|l| {
-            let mut f = l.splitn(3, '\t').map(printable);
+            let mut f = l.splitn(3, '\t').map(out::untrusted_line);
             Printer {
                 address: f.next().unwrap_or_default(),
                 name: f.next().unwrap_or_default(),
@@ -129,7 +128,7 @@ fn scan(menu: bool) -> Result<Printers, Error> {
             ));
         }
     }
-    let pong = rpc::call("ping", VM, b"", Some(10)).map(|o| answer(&o));
+    let pong = rpc::call("ping", VM, b"", 10).map(|o| answer(&o));
     if pong.as_deref() != Some("ok") {
         let what = pong
             .filter(|p| !p.is_empty())
@@ -138,14 +137,14 @@ fn scan(menu: bool) -> Result<Printers, Error> {
             ErrorKind::Unavailable,
             format!(
                 "sys-print does not answer ping: {} (journalctl -u nox-relay-sys-print)",
-                printable(&what)
+                out::untrusted_line(&what)
             ),
         ));
     }
 
-    let lan = rpc::call("lan", NET_VM, b"", Some(20))
+    let lan = rpc::call("lan", NET_VM, b"", 20)
         .ok_or_else(|| err(ErrorKind::Unavailable, "sys-net names no network"))?;
-    let nets: Vec<String> = answer(&lan).lines().map(printable).collect();
+    let nets: Vec<String> = answer(&lan).lines().map(out::untrusted_line).collect();
     if nets.iter().all(String::is_empty) {
         return Err(err(
             ErrorKind::NotFound,
@@ -155,13 +154,13 @@ fn scan(menu: bool) -> Result<Printers, Error> {
     notify(menu, &format!("Scanning {}…", nets_text(&nets)));
     eprintln!("scanning {}…", nets_text(&nets));
     let input = format!("{}\n", nets.join("\n"));
-    let reply = rpc::call("printers", VM, input.as_bytes(), Some(120))
+    let reply = rpc::call("printers", VM, input.as_bytes(), 120)
         .map(|o| answer(&o))
         .ok_or_else(|| err(ErrorKind::Failed, "scan in sys-print failed"))?;
     if !reply.starts_with("ok") {
         return Err(err(
             ErrorKind::Failed,
-            format!("sys-print: {}", printable(&reply)),
+            format!("sys-print: {}", out::untrusted_line(&reply)),
         ));
     }
     let printers = parse_rows(&reply);

@@ -16,6 +16,7 @@ use nox_api::{vm, ErrorKind};
 mod backup;
 mod copy;
 mod doctor;
+mod e2e;
 mod fetch;
 mod lab;
 mod manage;
@@ -1189,7 +1190,11 @@ fn main() -> ExitCode {
                 a.push("--json".into());
             }
             a.extend(scenarios.into_iter().map(OsString::from));
-            exec("nox-test", a)
+            if cli.json {
+                e2e::json(&a, list)
+            } else {
+                exec("nox-test", a)
+            }
         }
         Cmd::Rollback {
             vm,

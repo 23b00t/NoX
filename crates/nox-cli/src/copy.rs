@@ -105,16 +105,9 @@ fn parse_summary(summary: &str) -> Option<(u64, u64)> {
     Some((entries.parse().ok()?, parse_iec(size)?))
 }
 
-/// An untrusted text: control characters except newline as `?`
-fn clean(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
-        .collect()
-}
-
 /// A process's text output as `$(…)` gives it: no trailing newlines
 fn text(bytes: &[u8]) -> String {
-    clean(String::from_utf8_lossy(bytes).trim_end_matches('\n'))
+    out::untrusted(String::from_utf8_lossy(bytes).trim_end_matches('\n'))
 }
 
 fn spawn_err(prog: &str, e: std::io::Error) -> Error {
@@ -302,6 +295,11 @@ fn run_inner(req: &Req) -> Result<(Outcome<CopyReport>, String), Error> {
     }
     report.sent = true;
     report.answer = Some(answer.clone());
+    // "ok-partial: …": the target dropped links or special files
+    if req.move_ && !answer.starts_with("ok:") {
+        let msg = "the target did not keep everything; nothing removed";
+        return Ok((Outcome::partial(report, ErrorKind::Failed, msg), answer));
+    }
     if req.move_ {
         let removed = match &split.from {
             None => remove_all(&split.paths).map_err(|e| format!("cannot remove the sources: {e}")),

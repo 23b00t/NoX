@@ -812,6 +812,9 @@ in
               pkgs.gnused
               pkgs.coreutils
             ];
+            # $EPOCHREALTIME takes LC_NUMERIC's radix (de_DE: a comma),
+            # which awk -v cuts off: whole seconds only
+            environment.LC_ALL = "C";
             serviceConfig = {
               RuntimeDirectory = "xen-stats";
               RuntimeDirectoryMode = "0755";

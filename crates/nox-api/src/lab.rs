@@ -8,6 +8,8 @@ pub enum LabState {
     Attached,
     Detached,
     NotRunning,
+    /// Running, but `xl network-list` failed (no sudo rule, xl error)
+    Unknown,
 }
 
 /// One registry labTarget VM (`nox lab list`)

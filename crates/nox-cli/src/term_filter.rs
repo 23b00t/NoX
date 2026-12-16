@@ -1,9 +1,13 @@
 //! `nox term-filter`: positive-list filter for untrusted terminal output
 //! (stdin -> stdout), used by dom0-update for everything the builder prints.
 //!
-//! Keeps text (UTF-8 passes through), \n \r \t and the CSI sequences that
-//! only draw: SGR (m), cursor movement (A-H), erase (J, K) and ?25h/?25l,
-//! plus ?2026h/?2026l (synchronized output, nom wraps every redraw in it).
+//! Keeps text (UTF-8 passes through), \n \r \t and the CSI sequences nom
+//! draws with: SGR (m, without 8 = concealed), previous line (F), column
+//! (G), erase in line (K), ?25h/?25l and ?2026h/?2026l (synchronized output,
+//! nom wraps every redraw in it). Absolute positioning, the other cursor
+//! moves and erase in display (A-E, H, J) are dropped: nom does not use
+//! them, a builder could paint over earlier lines with them. Moving up
+//! line by line (F) stays possible, nom redraws its block that way.
 //! Drops OSC, DCS/APC/PM/SOS, every other CSI (above all the ones a terminal
 //! answers, like n, c, t), other ESC sequences, C1 controls (UTF-8 encoded
 //! U+0080-U+009F; raw bytes 0x80-0x9F are UTF-8 continuation bytes and pass)
@@ -31,12 +35,14 @@ enum St {
     Csi,
     /// a CSI that is too long: dropped up to its final byte
     CsiDrop,
-    /// OSC, DCS, APC, PM, SOS: dropped up to BEL or ST
+    /// OSC, DCS, APC, PM, SOS: dropped up to BEL, ST, a newline or STR_MAX
+    /// bytes (a cut-off one must not swallow the rest of the output)
     Str,
     StrEsc,
 }
 
 const CSI_MAX: usize = 64;
+const STR_MAX: usize = 4096;
 
 pub struct Filter {
     st: St,
@@ -94,7 +100,10 @@ impl Filter {
                         self.len = 2;
                         St::Csi
                     }
-                    b']' | b'P' | b'_' | b'^' | b'X' => St::Str,
+                    b']' | b'P' | b'_' | b'^' | b'X' => {
+                        self.len = 0;
+                        St::Str
+                    }
                     0x1B => St::Esc,
                     0x20..=0x2F => St::EscInter,
                     // final byte (or garbage) of a dropped ESC sequence
@@ -135,10 +144,15 @@ impl Filter {
                 _ => self.st = St::Ground,
             },
             St::Str => {
+                self.len += 1;
                 if b == 0x07 {
                     self.st = St::Ground; // BEL ends OSC
                 } else if b == 0x1B {
                     self.st = St::StrEsc;
+                } else if b == b'\n' || self.len > STR_MAX {
+                    // unterminated: what follows is text again
+                    self.st = St::Ground;
+                    self.ground(b, out);
                 }
             }
             St::StrEsc => {
@@ -174,7 +188,14 @@ impl Filter {
         if !params.iter().all(|&c| c.is_ascii_digit() || c == b';') {
             return false;
         }
-        matches!(f, b'm' | b'A'..=b'H' | b'J' | b'K')
+        match f {
+            // 8: concealed text
+            b'm' => !params
+                .split(|&c| c == b';')
+                .any(|p| p == b"8" || p == b"08"),
+            b'F' | b'G' | b'K' => true,
+            _ => false,
+        }
     }
 }
 
@@ -307,10 +328,11 @@ mod tests {
         out
     }
 
-    /// What nom draws: colors, cursor up, erase, synchronized output, cursor
-    /// hide/show, box drawing and UTF-8 text
-    const NOM: &[u8] = b"\x1b[?2026h\x1b[?25l\x1b[1A\x1b[2K\x1b[1G\x1b[1;34m\xe2\x94\x83\x1b[0m \
-        building \x1b[32mhello-2.12\x1b[0m \xc3\xa4\xc2\xa0\r\n\x1b[J\x1b[3;4H\x1b[K\x1b[?25h\x1b[?2026l\t";
+    /// What nom draws (as in the builders' logs): colors, previous line,
+    /// column, erase in line, synchronized output, cursor hide/show, box
+    /// drawing and UTF-8 text
+    const NOM: &[u8] = b"\x1b[?2026h\x1b[?25l\x1b[1F\x1b[2K\x1b[1G\x1b[1;34m\xe2\x94\x83\x1b[0m \
+        building \x1b[32mhello-2.12\x1b[0m \xc3\xa4\xc2\xa0\r\n\x1b[0;1;39m\x1b[K\x1b[?25h\x1b[?2026l\t";
 
     #[test]
     fn drawing_passes_unchanged() {
@@ -341,6 +363,11 @@ mod tests {
             b"\x07\x08\x0b\x0c\x0e\x7f", // other C0 and DEL
             b"\xc2\x9b6n",               // C1 CSI, UTF-8 encoded
             b"\xc2\x9d52;c;?\x07",       // C1 OSC: only the C1 byte goes
+            b"\x1b[5A",                  // cursor up (nom uses F)
+            b"\x1b[3;4H",                // absolute position
+            b"\x1b[2J",                  // erase the screen
+            b"\x1b[8m",                  // concealed text
+            b"\x1b[1;8m",                // concealed, with bold
         ];
         for a in attacks {
             let mut input = b"before".to_vec();
@@ -382,6 +409,17 @@ mod tests {
         assert_eq!(run(b"\x1b[3\x1b[1mx"), b"\x1b[1mx");
         // C0 inside CSI is dropped, the CSI goes on
         assert_eq!(run(b"\x1b[3\x071mx"), b"\x1b[31mx");
+    }
+
+    #[test]
+    fn unterminated_string_ends_at_newline_or_limit() {
+        let input = b"\x1b]8;;http://x\n build failed: real error\n";
+        assert_eq!(run(input), b"\n build failed: real error\n");
+        assert_eq!(run_bytewise(input), run(input));
+        let mut long = b"\x1b]0;".to_vec();
+        long.extend(std::iter::repeat_n(b'a', STR_MAX + 10));
+        // "0;" and the first STR_MAX - 2 bytes are the string, the rest is text
+        assert_eq!(run(&long), vec![b'a'; 12]);
     }
 
     #[test]

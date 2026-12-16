@@ -60,30 +60,46 @@ fn domain(name: &str) -> String {
     format!("{name}-vm")
 }
 
-/// `sudo xl domid <name>-vm` succeeds: the domain runs
+/// `sudo -n xl domid <name>-vm` succeeds: the domain runs (NOPASSWD rule,
+/// dom0/tools/privileges.nix)
 fn running(name: &str) -> bool {
     Command::new("sudo")
-        .args(["xl", "domid", &domain(name)])
-        .stdin(Stdio::inherit())
+        .args(["-n", "xl", "domid", &domain(name)])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
 }
 
-/// The target's vif is on the bridge
-fn attached(t: &Entry) -> bool {
-    sys::output("sudo", ["xl", "network-list", domain(&t.name).as_str()])
-        .is_some_and(|o| mac_listed(&o, &t.mac))
+/// The target's vif is on the bridge; an error when xl cannot tell (no
+/// sudo rule, xl failed): that is not "detached"
+fn attached(t: &Entry) -> Result<bool, Error> {
+    let dom = domain(&t.name);
+    let o = Command::new("sudo")
+        .args(["-n", "xl", "network-list", dom.as_str()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| err(ErrorKind::Failed, format!("cannot run sudo: {e}")))?;
+    if !o.status.success() {
+        return Err(err(
+            ErrorKind::Failed,
+            format!("sudo -n xl network-list {dom} failed ({})", o.status),
+        ));
+    }
+    Ok(mac_listed(&String::from_utf8_lossy(&o.stdout), &t.mac))
 }
 
 fn state_of(t: &Entry) -> LabState {
     if !running(&t.name) {
         LabState::NotRunning
-    } else if attached(t) {
-        LabState::Attached
     } else {
-        LabState::Detached
+        match attached(t) {
+            Ok(true) => LabState::Attached,
+            Ok(false) => LabState::Detached,
+            Err(_) => LabState::Unknown,
+        }
     }
 }
 
@@ -92,6 +108,7 @@ fn state_text(s: LabState) -> &'static str {
         LabState::NotRunning => "not running",
         LabState::Attached => "attached",
         LabState::Detached => "detached",
+        LabState::Unknown => "unknown (xl network-list failed)",
     }
 }
 
@@ -118,7 +135,24 @@ pub fn list() -> ExitCode {
             })
             .collect(),
     });
-    out::finish("lab list", r.into(), |l| {
+    let o = match r {
+        Ok(l) => {
+            let unknown: Vec<&str> = l
+                .targets
+                .iter()
+                .filter(|t| t.state == LabState::Unknown)
+                .map(|t| t.name.as_str())
+                .collect();
+            if unknown.is_empty() {
+                Outcome::ok(l)
+            } else {
+                let msg = format!("cannot read the vifs of {}", unknown.join(", "));
+                Outcome::partial(l, ErrorKind::Failed, msg)
+            }
+        }
+        Err(e) => Err(e).into(),
+    };
+    out::finish("lab list", o, |l| {
         for t in &l.targets {
             println!("{}", table_row(t));
         }
@@ -148,13 +182,14 @@ fn attach_inner(vm: &str) -> Result<LabChange, Error> {
         address: t.address.clone(),
         change: kind,
     };
-    if attached(&t) {
+    if attached(&t)? {
         return Ok(change(LabChangeKind::AlreadyAttached));
     }
     let mac = format!("mac={}", t.mac);
     let rc = sys::run(
         "sudo",
         [
+            "-n",
             "xl",
             "network-attach",
             domain(&t.name).as_str(),
@@ -179,12 +214,13 @@ fn detach_inner(vm: &str) -> Result<LabChange, Error> {
         address: t.address.clone(),
         change: kind,
     };
-    if !attached(&t) {
+    if !attached(&t)? {
         return Ok(change(LabChangeKind::NotAttached));
     }
     let rc = sys::run(
         "sudo",
         [
+            "-n",
             "xl",
             "network-detach",
             domain(&t.name).as_str(),
