@@ -19,6 +19,10 @@ let
   };
   login = import ./login-on-host.nix { inherit vmRegistry; } config.nox.desktop.login;
   kdl = import ../lib/kdl.nix { inherit lib; };
+  # NoX's values as defaults down to the leaves (a value, a list, an empty
+  # node): nox.desktop.niri.settings replaces a single one without mkForce
+  leafDefaults =
+    v: if lib.isAttrs v && v != { } then lib.mapAttrs (_: leafDefaults) v else lib.mkDefault v;
   # The merged settings; a bind set to null (`"Mod+Q" = null`) is removed
   settings =
     let
@@ -585,11 +589,11 @@ in
           '';
         };
 
-        niri.settings = base.settings // {
+        niri.settings = leafDefaults base.settings // {
           # No X11 in dom0: no xwayland-satellite
-          "xwayland-satellite".off = { };
+          "xwayland-satellite".off = lib.mkDefault { };
 
-          "screenshot-path" = "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png";
+          "screenshot-path" = lib.mkDefault "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png";
 
           # Defaults per bind: the user rebinds with the same key, or removes
           # one with `"Mod+Q" = null`

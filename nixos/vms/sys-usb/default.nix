@@ -376,8 +376,8 @@ in
       }
     ];
     devices = map mkPciDevice usbPciPaths;
-    mem = 1024;
-    vcpu = 1;
+    mem = lib.mkDefault 1024;
+    vcpu = lib.mkDefault 1;
   };
 
   environment.systemPackages = with pkgs; [

@@ -289,8 +289,8 @@ in
     xen.driverDomain = true;
     # Disposable (registry), no volume
     volumes = [ ];
-    mem = 512;
-    vcpu = 2;
+    mem = lib.mkDefault 512;
+    vcpu = lib.mkDefault 2;
   };
 
   environment.systemPackages = with pkgs; [

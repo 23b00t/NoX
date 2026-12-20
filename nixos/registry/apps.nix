@@ -101,7 +101,10 @@ in
       categories = browser;
       mimeType = webMime;
     };
-    # Installed by NoX vms/modules/zen-firefox.nix (the zen-browser flake)
+    # No package here: the VM's module installs it from the zen-browser flake
+    # (a flake input `zen-browser`) with these two lines:
+    #   imports = [ (inputs.nox.lib.vms + "/modules/zen-firefox.nix") ];
+    #   _module.args.zen-browser = inputs.zen-browser;
     zen = app {
       name = "Zen";
       genericName = "Web Browser";

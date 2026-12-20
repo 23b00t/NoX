@@ -179,7 +179,7 @@ in
 
     # Time zone and locale: NixOS defaults (UTC, en_US.UTF-8); the user sets
     # them for the fleet in `nox.vmModule`
-    i18n.defaultLocale = "en_US.UTF-8";
+    i18n.defaultLocale = lib.mkDefault "en_US.UTF-8";
 
     services.openssh = {
       # Only VMs dom0 still logs into (registry `hostSSHKey`: the builder);
@@ -269,11 +269,11 @@ in
 
       # No nano: vim is the editor everywhere ($EDITOR, also yazi), the IDE
       # stack sets its default editor on top (services.ide.defaultEditor)
-      nano.enable = false;
+      nano.enable = lib.mkDefault false;
 
       vim = {
-        enable = true;
-        defaultEditor = true;
+        enable = lib.mkDefault true;
+        defaultEditor = lib.mkDefault true;
       };
     };
 
@@ -283,7 +283,7 @@ in
         source = "${config.microvm.xen.package}/etc/xen/scripts";
       };
       sessionVariables = {
-        TERM = "xterm-256color";
+        TERM = lib.mkDefault "xterm-256color";
         GTK_THEME = if dark then "Adwaita:dark" else "Adwaita";
         QT_QPA_PLATFORMTHEME = "gtk2";
         QT_STYLE_OVERRIDE = if dark then "Adwaita-Dark" else "Adwaita";

@@ -495,10 +495,10 @@ in
       }
     ];
     devices = map mkPciDevice nicPciPaths;
-    mem = 1024;
+    mem = lib.mkDefault 1024;
     # One vCPU served the NIC interrupts (INTx), NAT and all bridges; the
     # RTL8125 dropped ~1.5 % of the received packets (2026-10-11)
-    vcpu = 2;
+    vcpu = lib.mkDefault 2;
   };
 
   environment.systemPackages = with pkgs; [

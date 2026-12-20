@@ -9,7 +9,7 @@ Generated from the option declarations (`nix build .#options-doc`); do not edit.
 | `browser` | Browsing. | `explorer = yazi`, `home = {"size":10000}`, `memory = 2048`, `memoryMax = 6144`, `storeGroup = desktop`, `vcpu = 4` |
 | `config` | The config repo, the signing key and an editor (nox-config; nox-install sets it up). | `dbus = false`, `githubAgent = false`, `home = {"size":2048}`, `memory = 512`, `memoryMax = 2048`, `storeGroup = desktop` |
 | `desktop` | GUI apps over wprs with a file manager. | `explorer = yazi`, `home = {"size":10000}`, `memory = 2048`, `memoryMax = 4096`, `storeGroup = desktop`, `vcpu = 2` |
-| `dev` | Software development: editor, language tooling, zsh, zellij, yazi. | `explorer = yazi`, `githubAgent = true`, `home = {"size":20000}`, `memory = 2048`, `memoryMax = 8192`, `storeGroup = dev`, `vcpu = 2` |
+| `dev` | Software development: editor, language tooling, zsh, zellij, yazi. | `explorer = yazi`, `githubAgent = false`, `home = {"size":20000}`, `memory = 2048`, `memoryMax = 8192`, `storeGroup = dev`, `vcpu = 2` |
 | `gaming` | Games with the GPU passed through. | `backup = false`, `dbus = false`, `gpu = true`, `home = {"size":200000}`, `memory = 16384`, `vcpu = 8` |
 | `minimal` | Base system only; software comes in imperatively or from the VM's module. | `home = {"size":4096}`, `memory = 1024`, `memoryMax = 2048` |
 | `terminal` | Text-mode work in zellij. | `home = {"size":1024}`, `memory = 1024`, `storeGroup = desktop` |
@@ -713,7 +713,7 @@ string
 *Default:*
 
 ```nix
-"us"
+config.services.xserver.xkb.layout
 ```
 
 *Declared by:*
@@ -737,7 +737,7 @@ string
 *Default:*
 
 ```nix
-""
+config.services.xserver.xkb.options
 ```
 
 *Declared by:*
@@ -761,7 +761,7 @@ string
 *Default:*
 
 ```nix
-""
+config.services.xserver.xkb.variant
 ```
 
 *Declared by:*

@@ -315,21 +315,16 @@ in
       '';
       description = "Desktop theme of dom0: colors, fonts and radii for niri, waybar, rofi, mako, swaylock, foot and GTK/Qt, and the generated wallpaper and lock screen (nix/nox-branding.nix). Defaults to the fleet's `nox.theme` (vms.nix); set that one, so the VMs follow (a different value here only changes dom0 and warns). Single values stay overridable through the modules' options (e.g. nox.desktop.niri.settings, nox.desktop.wpaperd.settings).";
     };
-    keyboard =
-      lib.mapAttrs
-        (
-          name: default:
-          lib.mkOption {
-            type = lib.types.str;
-            inherit default;
-            description = "xkb ${name} of the compositor's keyboard (empty: not set). The niri module applies it; an own compositor reads it from here.";
-          }
-        )
-        {
-          layout = "us";
-          variant = "";
-          options = "";
-        };
+    # Defaults to the system's xkb settings, which nox-install writes
+    keyboard = lib.genAttrs [ "layout" "variant" "options" ] (
+      name:
+      lib.mkOption {
+        type = lib.types.str;
+        default = config.services.xserver.xkb.${name};
+        defaultText = lib.literalExpression "config.services.xserver.xkb.${name}";
+        description = "xkb ${name} of the compositor's keyboard (empty: not set). The niri module applies it; an own compositor reads it from here.";
+      }
+    );
     # Trust label per VM (registry `label`, absent = untrusted) as window
     # colors on the "[<vm>] " app id prefix that dom0's wprsc sets
     # (`--app-id-prefix`, dom0/tools/vm-gui.nix, nox run; "[<vm>]" alone for

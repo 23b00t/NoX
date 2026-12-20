@@ -91,7 +91,7 @@ let
   reminder = pkgs.writeShellScript "vm-backup-reminder" ''
     last="$(${pkgs.coreutils}/bin/head -n 1 "''${XDG_STATE_HOME:-$HOME/.local/state}/nox-backup/last" 2>/dev/null)"
     if [ $(( $(${pkgs.coreutils}/bin/date +%s) - ''${last:-0} )) -gt $((7 * 86400)) ]; then
-      ${pkgs.libnotify}/bin/notify-send -a vm-backup "Backup" "Letztes Backup älter als 7 Tage: nox backup --all"
+      ${pkgs.libnotify}/bin/notify-send -a vm-backup "Backup" "Last backup is older than 7 days: nox backup --all"
     fi
   '';
 in

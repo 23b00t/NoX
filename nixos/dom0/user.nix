@@ -48,7 +48,10 @@ in
   };
 
   config = {
+    # uid 1000: /run/user/1000 and owner 1000:100 of the relay, audio,
+    # screencast and agent sockets (xen-dom0.nix, rpc.nix, …) assume it
     users.users.${user} = {
+      uid = 1000;
       isNormalUser = true;
       extraGroups = [ "wheel" ];
     };

@@ -148,8 +148,8 @@
         size = 512;
       }
     ];
-    mem = 1024;
-    vcpu = 2;
+    mem = lib.mkDefault 1024;
+    vcpu = lib.mkDefault 2;
   };
 
   environment.systemPackages = with pkgs; [

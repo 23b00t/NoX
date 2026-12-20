@@ -33,7 +33,7 @@ in
       vcpu = 2;
       home.size = 20000;
       storeGroup = "dev";
-      githubAgent = true;
+      githubAgent = false;
       explorer = "yazi";
     };
     desktop = role "GUI apps over wprs with a file manager." ../roles/desktop.nix {

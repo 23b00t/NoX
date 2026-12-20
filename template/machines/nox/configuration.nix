@@ -19,7 +19,9 @@
   # file (`nox.disk.device = "/dev/disk/by-id/…";`). Leave it out on a
   # machine installed by hand
 
-  time.timeZone = "Europe/Berlin";
+  # Your time zone (tz database name, e.g. "America/New_York"); the VMs
+  # take theirs from `nox.vmModule` in vms.nix (NoX README)
+  time.timeZone = "UTC";
   i18n.defaultLocale = "en_US.UTF-8";
   console.keyMap = "us";
   services.xserver.xkb.layout = "us";

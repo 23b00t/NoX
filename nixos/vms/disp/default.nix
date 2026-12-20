@@ -3,7 +3,7 @@
 # shell` in the store overlay, GUI over wprs), but every start begins empty:
 # dom0 deletes home and overlay images before start and after stop
 # (registry `disposable`, machines/xen-dom0.nix).
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 {
   imports = [
     ../modules/net-config.nix
@@ -29,10 +29,10 @@
     ];
     # Boots with 2048 MB, the RAM balancer grows it up to 4096 MB by memory
     # hotplug (roles/vm.nix)
-    mem = 2048;
-    hotplugMem = 2048;
+    mem = lib.mkDefault 2048;
+    hotplugMem = lib.mkDefault 2048;
     hotpluggedMem = 0;
-    vcpu = 2;
+    vcpu = lib.mkDefault 2;
   };
 
   services = {

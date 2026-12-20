@@ -12,7 +12,9 @@ _: {
       disp.enable = true;
       # The builder VM builds and signs dom0's system (`nox update`, `nox
       # rebuild`); its keys are in vms/builder (`builderKeys` in flake.nix),
-      # the repo it builds below
+      # the repo it builds below. Its size (NoX registry/infra.nix): 12 GB
+      # RAM, growing to 16 GB, and a 100 GB store; these run on a 32 GB
+      # machine. Smaller: nox.vms.builder.{memory,memoryMax,store.size}
       builder.enable = true;
     };
 
@@ -56,6 +58,7 @@ _: {
         index = 5;
         short = "dv";
         label = "dev";
+        # githubAgent = true;   # dom0's GitHub-only SSH agent (git push over SSH)
         # module = ./vms/dev.nix;   # the VM's own NixOS settings
       };
     };

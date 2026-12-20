@@ -55,8 +55,6 @@ in
       QT_QPA_PLATFORMTHEME = "gtk3";
       XCURSOR_THEME = cursor.name;
       XCURSOR_SIZE = toString cursor.size;
-      LESSHISTFILE = "/tmp/less-hist";
-      PARALLEL_HOME = "$HOME/.config/parallel";
 
       XDG_DESKTOP_DIR = "$HOME/Desktop";
       XDG_DOCUMENTS_DIR = "$HOME/Documents";
@@ -90,7 +88,7 @@ in
   ];
 
   # /etc/xdg/mimeapps.list
-  xdg.mime.defaultApplications = {
+  xdg.mime.defaultApplications = lib.mapAttrs (_: lib.mkDefault) {
     # Videos
     "video/mp4" = video;
     "video/webm" = video;

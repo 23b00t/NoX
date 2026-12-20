@@ -81,7 +81,7 @@ nox = {
   # each theme has a color for every one, single ones can be overridden
   # theme.labels = { social = "d1bfff"; untrusted = "ff9e64"; };
 };
-# dom0: niri's keyboard (NoX: us)
+# dom0: niri's keyboard (default: services.xserver.xkb, as nox-install writes it)
 # nox.desktop.keyboard = { layout = "us"; variant = "altgr-intl"; };
 # dom0: own wallpaper on one output, the rendered one on the others
 # (wpaperd's `any` section); an own lock image turns the lock ring back into

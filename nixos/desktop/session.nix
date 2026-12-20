@@ -236,10 +236,8 @@ in
           line = c: if own then clear else c;
           keyHl = if own then raw.fgActive else graphics.front;
         in
-        {
-          image = lib.mkDefault (
-            if own then config.nox.desktop.swaylock.image else "${branding}/share/nox/lock.png"
-          );
+        lib.mapAttrs (_: lib.mkDefault) {
+          image = if own then config.nox.desktop.swaylock.image else "${branding}/share/nox/lock.png";
           scaling = "fill";
           color = raw.bg;
           font = font.family;
@@ -293,25 +291,28 @@ in
     # (nox-notify, default.nix); do-not-disturb is a mako mode
     mako = {
       enable = true;
-      settings = with theme; {
-        anchor = "top-right";
-        layer = "overlay";
-        inherit (notifications) width;
-        margin = gap;
-        padding = "10";
-        max-icon-size = notifications.iconSize;
-        border-size = 1;
-        border-radius = radius;
-        font = "${font.family} ${toString (notifications.bodySize * 3 / 4)}";
-        background-color = withAlpha "bg" opacity.surface;
-        text-color = color.fg;
-        border-color = color.border;
-        progress-color = "over ${color.accent}";
-        format = "<b>%s</b>\\n%b";
-        default-timeout = 10000;
-        max-history = 100;
-        sort = "-time";
-      };
+      settings = lib.mapAttrs (_: lib.mkDefault) (
+        with theme;
+        {
+          anchor = "top-right";
+          layer = "overlay";
+          inherit (notifications) width;
+          margin = gap;
+          padding = "10";
+          max-icon-size = notifications.iconSize;
+          border-size = 1;
+          border-radius = radius;
+          font = "${font.family} ${toString (notifications.bodySize * 3 / 4)}";
+          background-color = withAlpha "bg" opacity.surface;
+          text-color = color.fg;
+          border-color = color.border;
+          progress-color = "over ${color.accent}";
+          format = "<b>%s</b>\\n%b";
+          default-timeout = 10000;
+          max-history = 100;
+          sort = "-time";
+        }
+      );
       extraConfig = with theme; ''
         [urgency=low]
         border-color=${color.muted}

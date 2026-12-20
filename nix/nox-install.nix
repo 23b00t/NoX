@@ -501,7 +501,10 @@ writeShellApplication {
         cfg_editor="$(ask "One of nano, helix, nvim, kate, gnome-text-editor, vscodium, zed:")"
       done
       layout_kb="$(ask_default "Keyboard layout (us, de, fr, …):" us)"
-      tz="$(ask_default "Time zone:" "Europe/Berlin")"
+      tz="$(ask "Time zone (tz database name, e.g. UTC, America/New_York):")"
+      until [ -n "$tz" ] && [ -e "/etc/zoneinfo/$tz" ]; do
+        tz="$(ask "Not a time zone in /etc/zoneinfo. Time zone:")"
+      done
       cat >"$mdir/configuration.nix" <<EOF
     # $host: Xen dom0, user, locale, keyboard (nox-install). Everything else of
     # dom0 comes from NoX (dom0 base, desktop, tools); the hardware from

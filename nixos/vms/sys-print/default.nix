@@ -120,8 +120,8 @@ in
 
   microvm = {
     hypervisor = "xen";
-    mem = 512;
-    vcpu = 1;
+    mem = lib.mkDefault 512;
+    vcpu = lib.mkDefault 1;
   };
 
   system.stateVersion = "26.05";
