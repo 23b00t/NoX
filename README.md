@@ -80,6 +80,8 @@ nox = {
   # config (the config VM: your signing key),
   # each theme has a color for every one, single ones can be overridden
   # theme.labels = { social = "d1bfff"; untrusted = "ff9e64"; };
+  # font, gaps, corners, transparency (opacity: window, surface, launcher, …)
+  # theme = { font = { family = "JetBrains Mono"; package = "jetbrains-mono"; }; gap = 6; radius = 4; opacity.window = 1.0; };
 };
 # dom0: niri's keyboard (default: services.xserver.xkb, as nox-install writes it)
 # nox.desktop.keyboard = { layout = "us"; variant = "altgr-intl"; };
@@ -88,6 +90,13 @@ nox = {
 # the plain one (shown while typing, filled)
 # nox.desktop.wpaperd.settings."DP-2".path = "${./wallpapers/mine.jpg}";
 # nox.desktop.swaylock.image = ./wallpapers/lock.jpg;
+# dom0: waybar over NoX's config (attrs merge, lists replace), own CSS;
+# niri without NoX's keybinds or without translucent windows; no boot splash
+# nox.desktop.waybar.settings = { clock.format = "{:%H:%M}"; position = "bottom"; };
+# nox.desktop.waybar.style = "window#waybar { font-size: 16px; }";
+# nox.desktop.niri.defaultBinds = false;
+# nox.desktop.niri.translucency = false;
+# nox.desktop.plymouth.enable = false;
 ```
 
 ## nox-relay

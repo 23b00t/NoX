@@ -9,6 +9,7 @@ let
     inherit lib;
     inherit (config.nox.desktop) theme;
   };
+  cfg = config.nox.desktop.rofi;
 in
 {
   environment.systemPackages = with pkgs; [
@@ -20,7 +21,7 @@ in
       text = ''
         // Config //
         configuration {
-            modi:                        "drun,filebrowser,window,run";
+            modi:                        "${lib.concatStringsSep "," cfg.modi}";
             show-icons:                  true;
             display-drun:                " ";
             display-run:                 " ";
@@ -146,7 +147,8 @@ in
             vertical-align:              0.5;
             horizontal-align:            0.5;
         }
-      '';
+      ''
+      + cfg.extraConfig;
     };
     # Colors from desktop/theme.nix
     "xdg/rofi/theme.rasi" = {

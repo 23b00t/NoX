@@ -7,7 +7,8 @@
 # (VMs: `inherit (vmRegistry) theme;`, the fleet's nox.theme)
 {
   lib,
-  # nox.desktop.theme (only name, colors, graphics and labels are read here)
+  # nox.desktop.theme (name, dark, cursor, font, gap, radius, opacity, colors,
+  # graphics and labels are read here)
   theme ? { },
 }:
 let
@@ -64,25 +65,32 @@ rec {
     shadow = 0.44;
     inactiveRing = 0.8;
     inactiveBorder = 0.5; # label border of unfocused windows
-  };
+    window = 0.85; # niri, with nox.desktop.niri.translucency
+    windowFocused = 0.9;
+  }
+  // theme.opacity or { };
 
   # "#rrggbbaa" / "rrggbbaa" from a role name and an opacity
   withAlpha = role: a: "${color.${role}}${alphaHex a}";
   rawWithAlpha = role: a: "${raw.${role}}${alphaHex a}";
 
   # Corner radii in px; `radius` matches niri's geometry-corner-radius
-  radius = 10;
+  radius = theme.radius or 10;
   radiusInner = 6;
 
   # Gap between windows (niri) and between notification popups (mako)
-  gap = 10;
+  gap = theme.gap or 10;
 
+  # Family and package from nox.theme.font (package: a pkgs attribute name,
+  # pick it with fontPackage pkgs)
   font = {
-    family = "FiraCode Nerd Font";
+    family = theme.font.family or "FiraCode Nerd Font";
+    package = theme.font.package or "nerd-fonts.fira-code";
     barSize = 14; # px, waybar
     launcherSize = 11; # pt, rofi
     lockSize = 18; # px, swaylock: "Verifying" fits inside the ring (radius 70)
   };
+  fontPackage = pkgs: lib.getAttrFromPath (lib.splitString "." font.package) pkgs;
 
   # mako: notification popups
   notifications = {

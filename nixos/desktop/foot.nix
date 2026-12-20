@@ -16,7 +16,8 @@ let
   # "[vault] …" and get that VM's border in niri
   # osc52 = disabled: output of untrusted programs (builder logs,
   # `xl console`) can neither write nor read dom0's clipboard
-  settings = lib.recursiveUpdate theme.foot {
+  # (both over nox.desktop.foot.settings)
+  settings = lib.recursiveUpdate (lib.recursiveUpdate theme.foot config.nox.desktop.foot.settings) {
     main.locked-title = "yes";
     security.osc52 = "disabled";
   };

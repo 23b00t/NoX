@@ -16,6 +16,7 @@ let
   base = import ./niri-base.nix {
     inherit lib theme;
     inherit (config.nox.desktop) keyboard;
+    inherit (config.nox.desktop.niri) translucency;
   };
   login = import ./login-on-host.nix { inherit vmRegistry; } config.nox.desktop.login;
   kdl = import ../lib/kdl.nix { inherit lib; };
@@ -269,6 +270,17 @@ let
     };
   };
 
+  lockBinds = lib.optionalAttrs config.nox.desktop.swaylock.enable {
+    "Mod+Alt+L" = {
+      _props."hotkey-overlay-title" = "Lock the Screen: swaylock";
+      spawn = [
+        "swaylock"
+        "-C"
+        "/etc/xdg/swaylock/config"
+      ];
+    };
+  };
+
   binds = base.binds // {
     # Replaces niri's built-in hotkey overlay (Mod+Shift+Slash)
     "Mod+Slash" = {
@@ -284,16 +296,7 @@ let
     "Mod+A" = {
       _props."hotkey-overlay-title" = "Run an Application: rofi";
       "spawn-sh" =
-        "pkill rofi || rofi -modi drun,filebrowser,window,run -show drun -theme /etc/xdg/rofi/config.rasi";
-    };
-
-    "Mod+Alt+L" = {
-      _props."hotkey-overlay-title" = "Lock the Screen: swaylock";
-      spawn = [
-        "swaylock"
-        "-C"
-        "/etc/xdg/swaylock/config"
-      ];
+        "pkill rofi || rofi -modi ${lib.concatStringsSep "," config.nox.desktop.rofi.modi} -show drun -theme /etc/xdg/rofi/config.rasi";
     };
 
     "Mod+Comma" = {
@@ -596,11 +599,13 @@ in
           "screenshot-path" = lib.mkDefault "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png";
 
           # Defaults per bind: the user rebinds with the same key, or removes
-          # one with `"Mod+Q" = null`
-          binds = lib.mapAttrs (_: lib.mkDefault) (binds // notifyBinds);
+          # one with `"Mod+Q" = null`; none with defaultBinds = false
+          binds = lib.mapAttrs (_: lib.mkDefault) (
+            lib.optionalAttrs config.nox.desktop.niri.defaultBinds (binds // notifyBinds // lockBinds)
+          );
 
-          _children = [
-            {
+          _children =
+            lib.optional config.nox.desktop.wpaperd.enable {
               "spawn-at-startup"._args = [
                 "systemctl"
                 "--user"
@@ -613,40 +618,39 @@ in
             # modules/wprs-overlay.nix) releases it. The login windows
             # (nox.desktop.login) and the tray apps (`trayApps` above) are
             # appended after this list.
-          ]
-          ++ base.windowRules
-          # The mixer of the waybar volume icon (wiremix in foot)
-          ++ [
-            {
-              "window-rule"._children = [
-                { match._props."app-id" = "^nox-mixer$"; }
-                { "open-floating" = true; }
-                {
-                  "default-column-width"."fixed" = 900;
-                }
-                {
-                  "default-window-height"."fixed" = 600;
-                }
-              ];
-            }
-          ]
-          # The user's login windows (nox.desktop.login): terminalTabs puts the
-          # terminals into one tabbed full-width column itself (no window rule)
-          ++ lib.optionals (login.terminalTabs != [ ]) [
-            { "spawn-at-startup"._args = [ "${terminalTabs}" ]; }
-          ]
-          ++ map (w: {
-            "spawn-at-startup"._args = [
-              "env"
-              "NOX_APP_TOKEN=${w.token}"
-              "nox"
-              "run"
-              w.vm
+            ++ base.windowRules
+            # The mixer of the waybar volume icon (wiremix in foot)
+            ++ [
+              {
+                "window-rule"._children = [
+                  { match._props."app-id" = "^nox-mixer$"; }
+                  { "open-floating" = true; }
+                  {
+                    "default-column-width"."fixed" = 900;
+                  }
+                  {
+                    "default-window-height"."fixed" = 600;
+                  }
+                ];
+              }
             ]
-            ++ w.command;
-          }) login.windows
-          ++ map (args: { "spawn-at-startup"._args = args; }) trayCommands
-          ++ labelRules;
+            # The user's login windows (nox.desktop.login): terminalTabs puts the
+            # terminals into one tabbed full-width column itself (no window rule)
+            ++ lib.optionals (login.terminalTabs != [ ]) [
+              { "spawn-at-startup"._args = [ "${terminalTabs}" ]; }
+            ]
+            ++ map (w: {
+              "spawn-at-startup"._args = [
+                "env"
+                "NOX_APP_TOKEN=${w.token}"
+                "nox"
+                "run"
+                w.vm
+              ]
+              ++ w.command;
+            }) login.windows
+            ++ map (args: { "spawn-at-startup"._args = args; }) trayCommands
+            ++ labelRules;
         };
 
       };

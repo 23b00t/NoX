@@ -4,6 +4,7 @@
 # hvc0, which plymouth takes for a serial console and then forces its text
 # mode (2026-10-27): ignored. The console stays quiet before and after the
 # splash, and the splash stays until the display manager takes the screen.
+# nox.desktop.plymouth.enable = false: no splash, the plain console.
 {
   config,
   lib,
@@ -24,9 +25,10 @@ let
     lock = { inherit (t.lock) flavor shade decor; };
   };
 in
-{
+lib.mkIf config.nox.desktop.plymouth.enable {
   boot = {
     plymouth = {
+      enable = true;
       theme = lib.mkDefault "nox";
       themePackages = [
         (pkgs.callPackage ../../nix/nox-plymouth.nix {

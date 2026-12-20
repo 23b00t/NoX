@@ -5,7 +5,8 @@
   ...
 }:
 let
-  ws = config.nox.desktop.waybar.workspaces;
+  cfg = config.nox.desktop.waybar;
+  ws = cfg.workspaces;
   theme = import ./theme.nix {
     inherit lib;
     inherit (config.nox.desktop) theme;
@@ -35,8 +36,175 @@ let
       echo "{\"text\": \"\"}"
     fi
   '';
+
+  noxSettings = {
+    # Global bar options
+    layer = "top";
+    position = "top";
+    height = 28;
+    margin-left = 8;
+    margin-right = 8;
+    margin-top = 4;
+    spacing = 6;
+    reload_style_on_change = true;
+
+    # Layout without external modules/includes
+    modules-left = lib.optional (ws != null) ws.module;
+    modules-center = [
+      "custom/xen-mem"
+      "custom/xen-cpu"
+      "custom/cputemp"
+      "clock"
+    ];
+    modules-right = [
+      "backlight"
+      "tray"
+      "custom/bluetooth"
+      "pulseaudio"
+      "custom/vm-mic"
+      "custom/screencast"
+      "battery"
+      "custom/notifications"
+    ];
+
+    "clock" = {
+      "format" = "{:%H:%M   %a, %Y-%m-%d}";
+      "format-alt" = "{:%H:%M}";
+      "tooltip-format" = "<tt><small>{calendar}</small></tt>";
+      "calendar" = {
+        "mode" = "year";
+        "mode-mon-col" = 3;
+        "weeks-pos" = "right";
+        "on-scroll" = 1;
+        "on-click-right" = "mode";
+        "format" = {
+          "months" = "<span color='${theme.color.accent}'><b>{}</b></span>";
+          "days" = "<span color='${theme.color.fg}'><b>{}</b></span>";
+          "weeks" = "<span color='${theme.color.fgActive}'><b>W{}</b></span>";
+          "weekdays" = "<span color='${theme.color.warn}'><b>{}</b></span>";
+          "today" = "<span color='${theme.color.urgent}'><b><u>{}</u></b></span>";
+        };
+      };
+      "actions" = {
+        "on-click-right" = "mode";
+        "on-click-forward" = "tz_up";
+        "on-click-backward" = "tz_down";
+        "on-scroll-up" = "shift_up";
+        "on-scroll-down" = "shift_down";
+      };
+    };
+
+    # Whole machine (all Xen domains), from the xen-stats service in dom0
+    "custom/xen-mem" = {
+      "format" = " {}";
+      "return-type" = "json";
+      "exec" = "cat /run/xen-stats/mem";
+      "interval" = 5;
+    };
+
+    "custom/xen-cpu" = {
+      "format" = " {}";
+      "return-type" = "json";
+      "exec" = "cat /run/xen-stats/cpu";
+      "interval" = 5;
+    };
+
+    "backlight" = {
+      "format" = " {percent}%";
+      "on-scroll-up" = "brightnessctl set +5%";
+      "on-scroll-down" = "brightnessctl set 5%-";
+    };
+
+    "pulseaudio" = {
+      "format" = "{icon} {volume}%";
+      "format-muted" = " mute";
+      "on-click" = "foot --app-id=nox-mixer wiremix";
+      "scroll-step" = 5;
+      "format-icons" = {
+        "default" = [
+          ""
+          ""
+          ""
+        ];
+      };
+    };
+
+    # Mic volume and whether the VMs may record (nox mic, NoX dom0/vm-audio.nix); click: off, scroll: volume
+    "custom/vm-mic" = {
+      "return-type" = "json";
+      "exec" = "${vmMic}";
+      "interval" = 3;
+      "on-click" = "nox mic off";
+      "on-scroll-up" = "wpctl set-volume -l 1 @DEFAULT_AUDIO_SOURCE@ 5%+";
+      "on-scroll-down" = "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 5%-";
+    };
+
+    # A VM sees a window or screen (NoX dom0/screencast.nix); click: stop sharing
+    "custom/screencast" = {
+      "return-type" = "json";
+      "exec" = "${screencast}";
+      "interval" = 2;
+      "on-click" = "systemctl --user stop 'nox-screencast-*@*.service'";
+    };
+
+    "battery" = {
+      "states" = {
+        "good" = 80;
+        "warning" = 40;
+        "critical" = 20;
+      };
+      "format" = "{icon} {capacity}%";
+      "format-charging" = " {capacity}%";
+      "format-plugged" = " {capacity}%";
+      "format-alt" = "{time} remaining";
+      "interval" = 30;
+      "tooltip" = true;
+      "format-icons" = [
+        ""
+        ""
+        ""
+        ""
+        ""
+      ];
+      "events" = {
+        "on-discharging-warning" = "/etc/xdg/waybar/scripts/battery-notify.sh";
+        "on-discharging-critical" = "/etc/xdg/waybar/scripts/battery-notify.sh";
+      };
+    };
+
+    "tray" = {
+      "icon-size" = 16;
+      "spacing" = 8;
+    };
+
+    "custom/bluetooth" = {
+      "format" = "";
+      "tooltip" = false;
+      "exec" = "echo ";
+      "interval" = 3600;
+      "on-click" = "bt-manager";
+    };
+
+    "custom/notifications" = {
+      "return-type" = "json";
+      "exec" = "nox-notify status";
+      "interval" = "once";
+      "signal" = 8;
+      "on-click" = "nox-notify menu";
+      "on-click-right" = "nox-notify dnd";
+    };
+
+    "custom/cputemp" = {
+      "format" = " {}";
+      "tooltip" = true;
+      "exec" = "/etc/xdg/waybar/scripts/cputemp.sh";
+      "interval" = 5;
+    };
+  }
+  # Workspaces instead of one icon per window (nox.desktop.waybar.workspaces)
+  // lib.optionalAttrs (ws != null) { ${ws.module} = ws.settings; };
 in
-{
+lib.mkIf cfg.enable {
   environment.systemPackages = with pkgs; [
     waybar # system bar
   ];
@@ -164,7 +332,8 @@ in
         tooltip label {
           padding: 4px 8px;
         }
-      '';
+      ''
+      + cfg.style;
     };
 
     # CPU-Temp-Script
@@ -231,170 +400,7 @@ in
       mode = "0755";
     };
 
-    "xdg/waybar/config.jsonc" = {
-      text = ''
-        {
-          // Global bar options
-          "layer": "top",
-          "position": "top",
-          "height": 28,
-          "margin-left": 8,
-          "margin-right": 8,
-          "margin-top": 4,
-          "spacing": 6,
-          "reload_style_on_change": true,
-
-          // Layout without external JSONC modules/includes
-          "modules-left": [
-            ${lib.optionalString (ws != null) ''"${ws.module}"''}
-          ],
-          "modules-center": [
-            "custom/xen-mem",
-            "custom/xen-cpu",
-            "custom/cputemp",
-            "clock"
-          ],
-          "modules-right": [
-            "backlight",
-            "tray",
-            "custom/bluetooth",
-            "pulseaudio",
-            "custom/vm-mic",
-            "custom/screencast",
-            "battery",
-            "custom/notifications",
-          ],
-
-          // Workspaces instead of one icon per window (nox.desktop.waybar.workspaces)
-          ${lib.optionalString (ws != null) ''"${ws.module}": ${builtins.toJSON ws.settings},''}
-
-          "clock": {
-            "format": "{:%H:%M   %a, %d.%m.%y}",
-            "format-alt": "{:%H:%M}",
-            "tooltip-format": "<tt><small>{calendar}</small></tt>",
-            "calendar": {
-              "mode"          : "year",
-              "mode-mon-col"  : 3,
-              "weeks-pos"     : "right",
-              "on-scroll"     : 1,
-              "on-click-right": "mode",
-              "format": {
-                "months":     "<span color='${theme.color.accent}'><b>{}</b></span>",
-                "days":       "<span color='${theme.color.fg}'><b>{}</b></span>",
-                "weeks":      "<span color='${theme.color.fgActive}'><b>W{}</b></span>",
-                "weekdays":   "<span color='${theme.color.warn}'><b>{}</b></span>",
-                "today":      "<span color='${theme.color.urgent}'><b><u>{}</u></b></span>"
-              }
-            },
-            "actions": {
-              "on-click-right": "mode",
-              "on-click-forward": "tz_up",
-              "on-click-backward": "tz_down",
-              "on-scroll-up": "shift_up",
-              "on-scroll-down": "shift_down"
-            }
-          },
-
-          // Whole machine (all Xen domains), from the xen-stats service in dom0
-          "custom/xen-mem": {
-            "format": " {}",
-            "return-type": "json",
-            "exec": "cat /run/xen-stats/mem",
-            "interval": 5
-          },
-
-          "custom/xen-cpu": {
-            "format": " {}",
-            "return-type": "json",
-            "exec": "cat /run/xen-stats/cpu",
-            "interval": 5
-          },
-
-          "backlight": {
-            "format": " {percent}%",
-            "on-scroll-up": "brightnessctl set +5%",
-            "on-scroll-down": "brightnessctl set 5%-"
-          },
-
-          "pulseaudio": {
-            "format": "{icon} {volume}%",
-            "format-muted": " mute",
-            "on-click": "foot --app-id=nox-mixer wiremix",
-            "scroll-step": 5,
-            "format-icons": {
-              "default": ["", "", ""]
-            }
-          },
-
-          // Mic volume and whether the VMs may record (nox mic, NoX dom0/vm-audio.nix); click: off, scroll: volume
-          "custom/vm-mic": {
-            "return-type": "json",
-            "exec": "${vmMic}",
-            "interval": 3,
-            "on-click": "nox mic off",
-            "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SOURCE@ 5%+",
-            "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 5%-"
-          },
-
-          // A VM sees a window or screen (NoX dom0/screencast.nix); click: stop sharing
-          "custom/screencast": {
-            "return-type": "json",
-            "exec": "${screencast}",
-            "interval": 2,
-            "on-click": "systemctl --user stop 'nox-screencast-*@*.service'"
-          },
-
-          "battery": {
-            "states": {
-              "good": 80,
-              "warning": 40,
-              "critical": 20
-            },
-            "format": "{icon} {capacity}%",
-            "format-charging": " {capacity}%",
-            "format-plugged": " {capacity}%",
-            "format-alt": "{time} remaining",
-            "interval": 30,
-            "tooltip": true,
-            "format-icons": ["", "", "", "", ""],
-            "events": {
-              "on-discharging-warning": "/etc/xdg/waybar/scripts/battery-notify.sh",
-              "on-discharging-critical": "/etc/xdg/waybar/scripts/battery-notify.sh"
-            }
-          },
-
-          "tray": {
-            "icon-size": 16,
-            "spacing": 8
-          },
-
-          "custom/bluetooth": {
-            "format": "",
-            "tooltip": false,
-            "exec": "echo ",
-            "interval": 3600,
-            "on-click": "bt-manager"
-          },
-
-
-          "custom/notifications": {
-            "return-type": "json",
-            "exec": "nox-notify status",
-            "interval": "once",
-            "signal": 8,
-            "on-click": "nox-notify menu",
-            "on-click-right": "nox-notify dnd"
-          },
-
-          "custom/cputemp": {
-            "format": " {}",
-            "tooltip": true,
-            "exec": "/etc/xdg/waybar/scripts/cputemp.sh",
-            "interval": 5,
-          },
-        }
-      '';
-    };
+    "xdg/waybar/config.jsonc".text = builtins.toJSON (lib.recursiveUpdate noxSettings cfg.settings);
   };
 
   # waybar as a user service of the graphical session (niri), not niri's

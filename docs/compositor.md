@@ -70,7 +70,7 @@ A build warning lists the open points while `nox.desktop.wm` hooks are unset.
    | Command | niri's key |
    | --- | --- |
    | `foot` | Mod+T |
-   | `pkill rofi \|\| rofi -modi drun,filebrowser,window,run -show drun -theme /etc/xdg/rofi/config.rasi` | Mod+A |
+   | `pkill rofi \|\| rofi -modi drun,filebrowser,window,run -show drun -theme /etc/xdg/rofi/config.rasi` (modes: `nox.desktop.rofi.modi`) | Mod+A |
    | `close-guard` (every window closes on the second call within 3 s; the notification names no key) | Mod+Q |
    | `swaylock -C /etc/xdg/swaylock/config` | Mod+Alt+L |
    | `vm-clip copy` / `vm-clip paste` | Mod+Alt+C / Mod+Alt+V |

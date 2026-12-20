@@ -7,6 +7,8 @@
   lib,
   theme,
   keyboard,
+  # Translucent, blurred windows (window rules below); false: opaque
+  translucency ? true,
 }:
 {
   settings = {
@@ -110,7 +112,9 @@
         # maximized column with its label border, not the edge-to-edge
         # maximize, which draws no border (2026-10-27)
         { "open-maximized-to-edges" = false; }
-        { opacity = 0.85; }
+      ]
+      ++ lib.optionals translucency [
+        { opacity = theme.opacity.window; }
         {
           "background-effect" = {
             blur = true;
@@ -120,17 +124,17 @@
         }
       ];
     }
-    {
-      "window-rule"._children = [
-        {
-          match._props = {
-            "is-focused" = true;
-          };
-        }
-        { opacity = 0.9; }
-      ];
-    }
-  ];
+  ]
+  ++ lib.optional translucency {
+    "window-rule"._children = [
+      {
+        match._props = {
+          "is-focused" = true;
+        };
+      }
+      { opacity = theme.opacity.windowFocused; }
+    ];
+  };
 
   # Windows, columns, workspaces, monitors, sizes; leaving the session
   binds = {

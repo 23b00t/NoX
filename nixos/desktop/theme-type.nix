@@ -88,6 +88,37 @@ types.submodule (
           description = "Attribute name in pkgs of the package with the cursor theme (a name: the fleet's theme is evaluated without pkgs). Installed in dom0 and every VM.";
         };
       };
+      font = {
+        family = mkOption {
+          type = types.str;
+          default = "FiraCode Nerd Font";
+          description = "Font of waybar, rofi, mako, swaylock and foot (dom0 and the VMs' terminals). Plymouth keeps its own (boot.plymouth.font).";
+        };
+        package = mkOption {
+          type = types.str;
+          default = "nerd-fonts.fira-code";
+          example = "jetbrains-mono";
+          description = "Attribute name in pkgs of the package with `font.family`. Installed in dom0 and every VM.";
+        };
+      };
+      gap = mkOption {
+        type = types.ints.unsigned;
+        default = 10;
+        description = "Gap in px between windows (niri) and between notification popups (mako).";
+      };
+      radius = mkOption {
+        type = types.ints.unsigned;
+        default = 10;
+        description = "Corner radius in px of windows (niri), waybar modules and rofi.";
+      };
+      opacity = mkOption {
+        type = types.attrsOf (types.numbers.between 0 1);
+        default = { };
+        example = {
+          window = 1.0;
+        };
+        description = "Overrides of the transparency levels (0 to 1): window and windowFocused (niri, with nox.desktop.niri.translucency), surface (waybar modules, notifications), launcher (rofi), bar (waybar background), shadow, inactiveRing, inactiveBorder.";
+      };
       colors = mkOption {
         type = types.attrsOf hex;
         default = { };

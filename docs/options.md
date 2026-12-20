@@ -697,6 +697,38 @@ null or value “niri” (singular enum)
 
 
 
+### nox\.desktop\.foot\.settings
+
+
+
+foot’s config (foot\.ini(5)), laid over NoX’s (theme colors, font, scrollback) with lib\.recursiveUpdate\. ` main.locked-title ` and ` security.osc52 ` stay NoX’s: no VM-like window titles, no clipboard access from terminal output\.
+
+
+
+*Type:*
+attribute set of section of an INI file (attrs of INI atom (null, bool, int, float or string) or a list of them for duplicate keys)
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{ main.font = "monospace:size=12"; scrollback.lines = 10000; }
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
 ### nox\.desktop\.keyboard\.layout
 
 
@@ -1006,7 +1038,7 @@ boolean
 *Default:*
 
 ```nix
-false
+true
 ```
 
 
@@ -1070,6 +1102,30 @@ attribute set of (boolean or signed integer or string)
 
 
 
+### nox\.desktop\.niri\.defaultBinds
+
+
+
+NoX’s keybinds (windows, columns, workspaces, monitors, launchers, media keys, the VM tools; docs/compositor\.md)\. false: none of them, only the binds under ` nox.desktop.niri.settings.binds `; the tools stay commands to bind (` niri-binds `, ` close-guard `, ` vm-clip copy|paste|put `, ` screenrec-region `, ` screenrec-full `, ` nox-notify menu `)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
 ### nox\.desktop\.niri\.settings
 
 
@@ -1094,6 +1150,115 @@ attribute set of (KDL value)
 
 
 
+### nox\.desktop\.niri\.translucency
+
+
+
+Translucent windows with a blurred background (niri window rules)\. false: opaque windows, no blur; rounded corners and the label borders stay\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.plymouth\.enable
+
+
+
+Boot splash with the NoX theme (desktop/plymouth\.nix)\. false: no plymouth, the plain boot console\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.rofi\.extraConfig
+
+
+
+rasi appended to NoX’s /etc/xdg/rofi/config\.rasi (later sections and properties win)\.
+
+
+
+*Type:*
+strings concatenated with “\\n”
+
+
+
+*Default:*
+
+```nix
+""
+```
+
+
+
+*Example:*
+
+```nix
+"window { width: 50em; }"
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.rofi\.modi
+
+
+
+rofi’s modes, in its config and in the launcher bind (Mod+A)\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[
+  "drun"
+  "filebrowser"
+  "window"
+  "run"
+]
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
 ### nox\.desktop\.swaylock\.enable
 
 
@@ -1110,7 +1275,7 @@ boolean
 *Default:*
 
 ```nix
-false
+true
 ```
 
 
@@ -1401,6 +1566,86 @@ one of “organic”, “neon”, “glitch”
 
 
 
+### nox\.desktop\.theme\.font\.package
+
+
+
+Attribute name in pkgs of the package with ` font.family `\. Installed in dom0 and every VM\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"nerd-fonts.fira-code"
+```
+
+
+
+*Example:*
+
+```nix
+"jetbrains-mono"
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.theme\.font\.family
+
+
+
+Font of waybar, rofi, mako, swaylock and foot (dom0 and the VMs’ terminals)\. Plymouth keeps its own (boot\.plymouth\.font)\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"FiraCode Nerd Font"
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.theme\.gap
+
+
+
+Gap in px between windows (niri) and between notification popups (mako)\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+10
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
 ### nox\.desktop\.theme\.graphics
 
 
@@ -1589,6 +1834,64 @@ one of “black”, “catppuccin-mocha”, “dracula”, “nox”, “tokyo-n
 
 
 
+### nox\.desktop\.theme\.opacity
+
+
+
+Overrides of the transparency levels (0 to 1): window and windowFocused (niri, with nox\.desktop\.niri\.translucency), surface (waybar modules, notifications), launcher (rofi), bar (waybar background), shadow, inactiveRing, inactiveBorder\.
+
+
+
+*Type:*
+attribute set of (integer or floating point number between 0 and 1 (both inclusive))
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  window = 1.0;
+}
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.theme\.radius
+
+
+
+Corner radius in px of windows (niri), waybar modules and rofi\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+10
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
 ### nox\.desktop\.theme\.resolution
 
 
@@ -1630,6 +1933,86 @@ one of “normal”, “dark”
 
 ```nix
 "dark"
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.waybar\.enable
+
+
+
+Waybar, dom0’s status bar\. ` false `: no waybar at all (no package, no /etc/xdg/waybar files, no user service)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.waybar\.settings
+
+
+
+Waybar config laid over NoX’s (desktop/waybar\.nix) with ` lib.recursiveUpdate `: attrs merge, a list (e\.g\. ` modules-right `) or a value replaces NoX’s\.
+
+
+
+*Type:*
+JSON value
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{ clock.format = "{:%H:%M   %a, %d.%m.%y}"; position = "bottom"; }
+```
+
+*Declared by:*
+ - [nixos/desktop](../nixos/desktop)
+
+
+
+### nox\.desktop\.waybar\.style
+
+
+
+CSS appended to NoX’s waybar style\.css (later rules win)\.
+
+
+
+*Type:*
+strings concatenated with “\\n”
+
+
+
+*Default:*
+
+```nix
+""
 ```
 
 *Declared by:*
@@ -1886,7 +2269,7 @@ boolean
 *Default:*
 
 ```nix
-false
+true
 ```
 
 
@@ -2306,8 +2689,6 @@ list of string
 
 ### nox\.images
 
-
-
 Image domains (upstream disk images: Whonix, Kali); manual steps in the docs\. Their ` apps ` only give dom0’s desktop entries (` package ` and ` install ` are not used, the image brings the software)\.
 
 
@@ -2681,6 +3062,8 @@ null
 
 
 ### nox\.images\.\<name>\.apps\.\<name>\.trayArgs
+
+
 
 Extra arguments for the tray start\.
 
@@ -3612,6 +3995,86 @@ one of “organic”, “neon”, “glitch”
 
 
 
+### nox\.theme\.font\.package
+
+
+
+Attribute name in pkgs of the package with ` font.family `\. Installed in dom0 and every VM\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"nerd-fonts.fira-code"
+```
+
+
+
+*Example:*
+
+```nix
+"jetbrains-mono"
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.theme\.font\.family
+
+
+
+Font of waybar, rofi, mako, swaylock and foot (dom0 and the VMs’ terminals)\. Plymouth keeps its own (boot\.plymouth\.font)\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"FiraCode Nerd Font"
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.theme\.gap
+
+
+
+Gap in px between windows (niri) and between notification popups (mako)\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+10
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
 ### nox\.theme\.graphics
 
 
@@ -3793,6 +4256,64 @@ one of “black”, “catppuccin-mocha”, “dracula”, “nox”, “tokyo-n
 
 ```nix
 "nox"
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.theme\.opacity
+
+
+
+Overrides of the transparency levels (0 to 1): window and windowFocused (niri, with nox\.desktop\.niri\.translucency), surface (waybar modules, notifications), launcher (rofi), bar (waybar background), shadow, inactiveRing, inactiveBorder\.
+
+
+
+*Type:*
+attribute set of (integer or floating point number between 0 and 1 (both inclusive))
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  window = 1.0;
+}
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.theme\.radius
+
+
+
+Corner radius in px of windows (niri), waybar modules and rofi\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+10
 ```
 
 *Declared by:*
@@ -4734,8 +5255,6 @@ null
 
 ### nox\.vms\.\<name>\.gpu
 
-
-
 Passes the machine’s GPU (hardware config) through to the VM\. Default: false\.
 
 
@@ -5205,6 +5724,8 @@ null
 
 
 ### nox\.vms\.\<name>\.store\.size
+
+
 
 Size of the persistent store overlay in MB (new store paths built or fetched in the VM)\. Read by the builder (default 100000, registry/infra\.nix)\. The image is created once: a bigger value needs the existing image grown by hand (truncate, e2fsck -f, resize2fs) or deleted (empty cache)\.
 

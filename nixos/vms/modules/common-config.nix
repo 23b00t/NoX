@@ -312,7 +312,7 @@ in
     };
 
     fonts.packages = with pkgs; [
-      nerd-fonts.fira-code
+      (theme.fontPackage pkgs)
       (import ../../desktop/symbols-font.nix { inherit pkgs; })
       noto-fonts-color-emoji
     ];

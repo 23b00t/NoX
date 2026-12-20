@@ -225,7 +225,6 @@ in
     # own image (nox.desktop.swaylock.image) the ring is the plain one again:
     # shown while typing, filled, in the theme's colors
     swaylock = {
-      enable = true;
       settings =
         with theme;
         let
@@ -281,7 +280,6 @@ in
     };
 
     wpaperd = {
-      enable = true;
       # Every output (the user's config adds per-output sections)
       settings.any.path = lib.mkDefault "${branding}/share/nox/wallpaper.png";
     };
@@ -290,7 +288,6 @@ in
     # control center: the waybar bell counts and the rofi menu lists
     # (nox-notify, default.nix); do-not-disturb is a mako mode
     mako = {
-      enable = true;
       settings = lib.mapAttrs (_: lib.mkDefault) (
         with theme;
         {

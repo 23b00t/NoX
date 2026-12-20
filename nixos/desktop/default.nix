@@ -361,42 +361,74 @@ in
       defaultText = lib.literalMD "one entry per trust label in use, from the registry and the theme";
       description = "Window colors per trust label, for the window rules of the compositor (desktop/niri.nix uses them; with nox.desktop.compositor = null the own config applies them). Each entry: `label`, `appId` (extended regex on the app id), `active` (#rrggbb: border and focus ring of the focused window), `inactiveBorder` and `inactiveRing` (#rrggbbaa).";
     };
-    waybar.workspaces = lib.mkOption {
-      type = lib.types.nullOr (
-        lib.types.submodule {
-          options = {
-            module = lib.mkOption {
-              type = lib.types.str;
-              description = "waybar's workspaces module, e.g. `hyprland/workspaces`.";
+    waybar = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Waybar, dom0's status bar. `false`: no waybar at all (no package, no /etc/xdg/waybar files, no user service).";
+      };
+      settings = lib.mkOption {
+        inherit (pkgs.formats.json { }) type;
+        default = { };
+        example = lib.literalExpression ''{ clock.format = "{:%H:%M   %a, %d.%m.%y}"; position = "bottom"; }'';
+        description = "Waybar config laid over NoX's (desktop/waybar.nix) with `lib.recursiveUpdate`: attrs merge, a list (e.g. `modules-right`) or a value replaces NoX's.";
+      };
+      style = lib.mkOption {
+        type = lib.types.lines;
+        default = "";
+        description = "CSS appended to NoX's waybar style.css (later rules win).";
+      };
+      workspaces = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.submodule {
+            options = {
+              module = lib.mkOption {
+                type = lib.types.str;
+                description = "waybar's workspaces module, e.g. `hyprland/workspaces`.";
+              };
+              settings = lib.mkOption {
+                inherit (pkgs.formats.json { }) type;
+                default = { };
+                description = "The module's waybar settings.";
+              };
             };
-            settings = lib.mkOption {
-              inherit (pkgs.formats.json { }) type;
-              default = { };
-              description = "The module's waybar settings.";
-            };
-          };
-        }
-      );
-      default =
-        if cfg.compositor == "niri" then
-          {
-            module = "niri/workspaces";
-            settings.format = "{index}";
           }
-        else
-          null;
-      defaultText = lib.literalExpression ''
-        niri: { module = "niri/workspaces"; settings.format = "{index}"; }, otherwise null
-      '';
-      description = "Workspaces on the left of waybar (null: none).";
+        );
+        default =
+          if cfg.compositor == "niri" then
+            {
+              module = "niri/workspaces";
+              settings.format = "{index}";
+            }
+          else
+            null;
+        defaultText = lib.literalExpression ''
+          niri: { module = "niri/workspaces"; settings.format = "{index}"; }, otherwise null
+        '';
+        description = "Workspaces on the left of waybar (null: none).";
+      };
     };
-    niri.settings = lib.mkOption {
-      type = lib.types.attrsOf kdlValue;
-      default = { };
-      description = "niri's config as Nix attrs (home-manager's wayland.windowManager.niri.settings format), written to /etc/niri/config.kdl and validated at build time. NoX's binds are defaults per key: a bind with the same key under `binds` replaces the whole NoX bind, `\"Mod+Q\" = null` removes it.";
+    niri = {
+      settings = lib.mkOption {
+        type = lib.types.attrsOf kdlValue;
+        default = { };
+        description = "niri's config as Nix attrs (home-manager's wayland.windowManager.niri.settings format), written to /etc/niri/config.kdl and validated at build time. NoX's binds are defaults per key: a bind with the same key under `binds` replaces the whole NoX bind, `\"Mod+Q\" = null` removes it.";
+      };
+      defaultBinds = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "NoX's keybinds (windows, columns, workspaces, monitors, launchers, media keys, the VM tools; docs/compositor.md). false: none of them, only the binds under `nox.desktop.niri.settings.binds`; the tools stay commands to bind (`niri-binds`, `close-guard`, `vm-clip copy|paste|put`, `screenrec-region`, `screenrec-full`, `nox-notify menu`).";
+      };
+      translucency = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Translucent windows with a blurred background (niri window rules). false: opaque windows, no blur; rounded corners and the label borders stay.";
+      };
     };
     mako = {
-      enable = lib.mkEnableOption "mako notifications";
+      enable = lib.mkEnableOption "mako notifications" // {
+        default = true;
+      };
       settings = lib.mkOption {
         type =
           with lib.types;
@@ -415,7 +447,9 @@ in
       };
     };
     wpaperd = {
-      enable = lib.mkEnableOption "wpaperd wallpapers";
+      enable = lib.mkEnableOption "wpaperd wallpapers" // {
+        default = true;
+      };
       settings = lib.mkOption {
         inherit (toml) type;
         default = { };
@@ -423,7 +457,9 @@ in
       };
     };
     swaylock = {
-      enable = lib.mkEnableOption "swaylock (Mod+Alt+L)";
+      enable = lib.mkEnableOption "swaylock (Mod+Alt+L)" // {
+        default = true;
+      };
       image = lib.mkOption {
         type = lib.types.nullOr lib.types.path;
         default = null;
@@ -442,6 +478,35 @@ in
         default = { };
         description = "swaylock's config (`-C /etc/xdg/swaylock/config`).";
       };
+    };
+    foot.settings = lib.mkOption {
+      inherit (pkgs.formats.ini { listsAsDuplicateKeys = true; }) type;
+      default = { };
+      example = lib.literalExpression ''{ main.font = "monospace:size=12"; scrollback.lines = 10000; }'';
+      description = "foot's config (foot.ini(5)), laid over NoX's (theme colors, font, scrollback) with lib.recursiveUpdate. `main.locked-title` and `security.osc52` stay NoX's: no VM-like window titles, no clipboard access from terminal output.";
+    };
+    rofi = {
+      modi = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [
+          "drun"
+          "filebrowser"
+          "window"
+          "run"
+        ];
+        description = "rofi's modes, in its config and in the launcher bind (Mod+A).";
+      };
+      extraConfig = lib.mkOption {
+        type = lib.types.lines;
+        default = "";
+        example = "window { width: 50em; }";
+        description = "rasi appended to NoX's /etc/xdg/rofi/config.rasi (later sections and properties win).";
+      };
+    };
+    plymouth.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Boot splash with the NoX theme (desktop/plymouth.nix). false: no plymouth, the plain boot console.";
     };
   };
 

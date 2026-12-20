@@ -13,6 +13,11 @@
   ...
 }:
 let
+  # dom0's desktop theme: the font package (fonts.packages)
+  theme = import ../desktop/theme.nix {
+    inherit lib;
+    inherit (config.nox.desktop) theme;
+  };
   system = "x86_64-linux";
   pkgs = import inputs.nixpkgs {
     inherit system;
@@ -93,7 +98,6 @@ in
       # the firmware logo to get the menu
       timeout = lib.mkDefault 0;
     };
-    plymouth.enable = true;
     initrd = {
       kernelModules = lib.mkAfter (
         [
@@ -404,7 +408,7 @@ in
   };
 
   fonts.packages = with pkgs; [
-    nerd-fonts.fira-code
+    (theme.fontPackage pkgs)
     (import ../desktop/symbols-font.nix { inherit pkgs; })
     noto-fonts-color-emoji
   ];
