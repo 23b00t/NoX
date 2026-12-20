@@ -130,6 +130,9 @@ let
     # group builders: --parallel/--builder mean nothing there)
     [ "$action" != iso ] || [ "''${#bump[@]}" = 0 ] || usage
     [ "$action" != iso ] || [ "$group_opts" = 0 ] || usage
+    # Both go through ssh to the builder's shell, which parses them again
+    [[ $machine =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage
+    [[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || usage
     nixjobs=()
     [ -z "$max_jobs" ] || nixjobs+=(--max-jobs "$max_jobs")
     [ -z "$cores" ] || nixjobs+=(--cores "$cores")

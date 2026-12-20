@@ -18,7 +18,7 @@ let
   inherit (vmRegistry) host;
   domains = vmRegistry.vms ++ vmRegistry.imageDomains;
   names = map (d: d.name) vmRegistry.vms;
-  # dom0 holds .254 of the admin net (nox.network.adminPrefix)
+  # dom0 holds .254 of the admin net (10.0.0.0/24)
   octet = d: lib.last (lib.splitString "." d.ip);
   withDom0 = domains ++ [
     {

@@ -3545,30 +3545,6 @@ null
 
 
 
-### nox\.network\.adminPrefix
-
-
-
-First three octets of the admin net (dom0 \.254, sys-net \.253); a domain’s address is \<prefix>\.\<index>\.
-
-
-
-*Type:*
-string
-
-
-
-*Default:*
-
-```nix
-"10.0.0"
-```
-
-*Declared by:*
- - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
-
-
-
 ### nox\.roles
 
 
@@ -5255,6 +5231,8 @@ null
 
 ### nox\.vms\.\<name>\.gpu
 
+
+
 Passes the machine’s GPU (hardware config) through to the VM\. Default: false\.
 
 
@@ -5276,8 +5254,6 @@ null
 
 
 ### nox\.vms\.\<name>\.hasDisposable
-
-
 
 Adds the VM’s disposable ` disp-<name> ` (` nox disp --from <name> `): the same role, apps, module and fields, but empty on every start, label of ` disp `, index + 100, short ` d<short> `, no backup, no autostart, no desktop entries\. Needs a role and a store group (an own store image is not supported yet)\. Default: false\.
 

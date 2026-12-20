@@ -574,25 +574,44 @@ pub fn normalize(line: &str) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        let w = word.trim_start_matches("0x");
-        if w.len() >= 6 && w.chars().all(|c| c.is_ascii_hexdigit()) {
-            out.push('#');
-            continue;
-        }
-        let mut digits = false;
-        for c in word.chars() {
-            if c.is_ascii_digit() {
-                if !digits {
-                    out.push('#');
-                }
-                digits = true;
-            } else {
+        // The alphanumeric runs one by one, the punctuation between them as
+        // is: "(00000000970faf91)" and "bca1f000-bca1f7a9" are addresses too
+        let mut rest = word;
+        while let Some(c) = rest.chars().next() {
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(rest.len());
+            if end == 0 {
                 out.push(c);
-                digits = false;
+                rest = &rest[c.len_utf8()..];
+            } else {
+                push_run(&mut out, &rest[..end]);
+                rest = &rest[end..];
             }
         }
     }
     out
+}
+
+/// A long hex value as one `#`, otherwise each run of digits
+fn push_run(out: &mut String, run: &str) {
+    let w = run.trim_start_matches("0x");
+    if w.len() >= 6 && w.chars().all(|c| c.is_ascii_hexdigit()) {
+        out.push('#');
+        return;
+    }
+    let mut digits = false;
+    for c in run.chars() {
+        if c.is_ascii_digit() {
+            if !digits {
+                out.push('#');
+            }
+            digits = true;
+        } else {
+            out.push(c);
+            digits = false;
+        }
+    }
 }
 
 fn read_set(path: &std::path::Path) -> Vec<String> {
@@ -2289,6 +2308,15 @@ sys-net-vm                                   5  1023     2     -b----     370.2"
         assert_eq!(
             normalize("(XEN) [  12.345678] AMD-Vi: IO_PAGE_FAULT at 0xffff88810abc"),
             normalize("(XEN) [ 999.000001] AMD-Vi: IO_PAGE_FAULT at 0xffff88820def")
+        );
+        // Addresses in parentheses and ranges change every boot
+        assert_eq!(
+            normalize("Dez 19 09:49:30 hp kernel: ACPI Error: No handler for Region [VRTC] (000000008efaa7e1) [SystemCMOS] (20260408/evregion-131)"),
+            normalize("Dez 20 11:11:24 hp kernel: ACPI Error: No handler for Region [VRTC] (00000000970faf91) [SystemCMOS] (20260408/evregion-131)")
+        );
+        assert_eq!(
+            normalize("(XEN) Failed to convert E820 RAM bca1f000-bca1f7a9 to RESERVED"),
+            "Failed to convert E# RAM #-# to RESERVED"
         );
         let known = vec![normalize(a)];
         let (new, old) = split_known(

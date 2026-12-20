@@ -10,7 +10,8 @@
 cfg:
 let
   clean = lib.filterAttrs (_: v: v != null);
-  ip = index: "${cfg.network.adminPrefix}.${toString index}";
+  # The admin net: dom0 .254, sys-net .253, a domain <index>
+  ip = index: "10.0.0.${toString index}";
   byName = lib.sort (a: b: a.name < b.name);
   inherit (import ./definitions.nix { inherit lib; } cfg) appsOf;
 

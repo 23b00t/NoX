@@ -374,6 +374,10 @@ writeShellApplication {
       git -C "$dir" init --quiet
       sign_name="$(ask_default "Your name (for the commits):" "nox")"
       sign_email="$(ask_default "Your email (for the commits and allowed-signers):" "nox@localhost")"
+      # One field in allowed-signers: no spaces
+      until [[ "$sign_email" =~ ^[^[:space:]]+@[^[:space:]]+$ ]]; do
+        sign_email="$(ask "An email address without spaces (name@host):")"
+      done
       setup_sign_key
       printf '%s namespaces="git" %s\n' "$sign_email" "$(pubkey_of "$(cat "$keys/signing-key.pub")")" \
         >>"$dir/$keyrel/allowed-signers"
@@ -501,6 +505,10 @@ writeShellApplication {
         cfg_editor="$(ask "One of nano, helix, nvim, kate, gnome-text-editor, vscodium, zed:")"
       done
       layout_kb="$(ask_default "Keyboard layout (us, de, fr, …):" us)"
+      # Goes into the generated Nix as a string
+      until [[ "$layout_kb" =~ ^[A-Za-z0-9_,+-]+$ ]]; do
+        layout_kb="$(ask "Layout names: letters, digits and _ , + -. Keyboard layout:")"
+      done
       tz="$(ask "Time zone (tz database name, e.g. UTC, America/New_York):")"
       until [ -n "$tz" ] && [ -e "/etc/zoneinfo/$tz" ]; do
         tz="$(ask "Not a time zone in /etc/zoneinfo. Time zone:")"
@@ -714,6 +722,13 @@ writeShellApplication {
       lsblk -d -e 7,11 -o NAME,SIZE,MODEL,SERIAL
       d="$(ask "Disk (NAME, e.g. nvme0n1):")"
       [ -b "/dev/$d" ] || { echo "/dev/$d is no disk."; continue; }
+      # A whole disk, not a partition or mapper device, and not the
+      # installer stick (mounted filesystems)
+      [ "$(lsblk -dno TYPE "/dev/$d")" = disk ] || { echo "/dev/$d is no whole disk (a partition or mapper device)."; continue; }
+      if lsblk -nro MOUNTPOINTS "/dev/$d" | grep -q .; then
+        echo "/dev/$d has mounted filesystems (the installer stick?): not this one."
+        continue
+      fi
       id="$(find /dev/disk/by-id -lname "*/$d" ! -name 'nvme-eui.*' ! -name 'wwn-*' -printf '%p\n' | sort | head -n 1)"
       [ -n "$id" ] || id="/dev/$d"
       cat >"$mdir/disk.nix" <<EOF
@@ -866,6 +881,15 @@ writeShellApplication {
       exit 1
     fi
     name="$(basename "$(readlink -f "$device")")"
+    if [ "$(lsblk -dno TYPE "$device")" != disk ]; then
+      echo "$device is no whole disk ($(lsblk -dno TYPE "$device")): nox.disk.device must name a disk. Stopped." >&2
+      exit 1
+    fi
+    if lsblk -nro MOUNTPOINTS "$device" | grep -q .; then
+      lsblk -o NAME,SIZE,MOUNTPOINTS "$device" >&2
+      echo "$device has mounted filesystems (the installer stick?): unmount them or pick another disk. Stopped." >&2
+      exit 1
+    fi
     lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL "$device"
     until [ "$(ask "Type $name to erase it:")" = "$name" ]; do
       echo "That is not $name (Ctrl-C aborts)."

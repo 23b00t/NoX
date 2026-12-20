@@ -556,10 +556,5 @@ in
         description = "DNS-over-HTTPS (or DNSCrypt) servers as DNS stamps, which sys-net's dnscrypt-proxy queries; take stamps that carry the server's IP address (the public resolver list's do), dnscrypt-proxy gets no other resolver to look a host name up. Not with `servers`. Before a captive portal's login nothing resolves: `nox dns native` switches to the DHCP servers until sys-net restarts, `nox dns default` back.";
       };
     };
-    network.adminPrefix = mkOption {
-      type = types.str;
-      default = "10.0.0";
-      description = "First three octets of the admin net (dom0 .254, sys-net .253); a domain's address is <prefix>.<index>.";
-    };
   };
 }

@@ -92,6 +92,9 @@
               in
               if self ? rev then
                 {
+                  # NoX's GitHub repo, the nox input of template/flake.nix: a
+                  # fork sets its own owner/repo in both (self carries no
+                  # owner or repo, only rev and narHash)
                   nox = gh "23b00t" "NoX" self;
                   inputs = {
                     nixpkgs = gh "nixos" "nixpkgs" nixpkgs;
@@ -100,7 +103,6 @@
                 }
               else
                 null;
-            inherit (disko.packages.${system}) disko;
           };
         in
         {
