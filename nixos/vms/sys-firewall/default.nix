@@ -41,9 +41,10 @@ let
   ) fwVms;
   # Lab bridge (kali tests the registry's labTarget VMs), only where kali
   # runs. kali's lab vif: 00:00:00:00:03:<last octet of its IP as hex>
+  macs = import ../../registry/macs.nix { inherit lib; };
   kali = lib.findFirst (d: d.name == "kali") null vmRegistry.imageDomains;
   lab = kali != null;
-  kaliLabMac = (import ../../registry/macs.nix { inherit lib; }).lab (lib.toInt (octet kali));
+  kaliLabMac = macs.lab (lib.toInt (octet kali));
   clientBridges = [
     "vm-fw"
     "vm-whx-ext"
@@ -55,11 +56,29 @@ in
   imports = [
     ../modules/net-config.nix
     ../modules/common-config.nix
+    ../modules/vif-bind.nix
   ];
 
   networking.hostName = "sys-firewall-vm";
 
   services = {
+    # Every vif on vm-fw sends only as its domain (uplink MAC and
+    # 10.6.0.<index>), so `egress` and the other rules keyed on the source
+    # address hold
+    vif-bind = {
+      bridges = [ "vm-fw" ];
+      pairs = map (
+        d:
+        let
+          i = lib.toInt (octet d);
+        in
+        {
+          mac = macs.uplink i;
+          ip = "${vmNet}.${toString i}";
+        }
+      ) (vmRegistry.vms ++ vmRegistry.imageDomains);
+    };
+
     # Uplink to sys-net (registry `uplink = "sys-net"`), no admin link (vchan)
     net-config = {
       enable = true;

@@ -184,11 +184,22 @@ in
     ../modules/net-config.nix
     ../modules/common-config.nix
     ../modules/yazi-config.nix
+    ../modules/vif-bind.nix
   ];
 
   networking.hostName = "sys-usb-vm";
 
   services = {
+    # Every vif on the USB/IP link sends only as its VM (usbip MAC and
+    # 10.2.0.<index>), so the `clients` set below (by IP) holds
+    vif-bind = {
+      bridges = [ links.bridge ];
+      pairs = map (vm: {
+        mac = links.macOf vm.name;
+        ip = links.addressOf vm.name;
+      }) (builtins.filter (vm: links.isTarget vm.name) vmRegistry.vms);
+    };
+
     net-config = {
       enable = true;
       index = 23;
@@ -248,6 +259,8 @@ in
     kernelModules = [
       "btusb"
       "usbip-host"
+      # Before the first vif (vif-bind's bridge rule), as in sys-firewall
+      "nft_meta_bridge"
     ];
     # MSI under a PV dom0 (as sys-net, 2026-10-12); with a PVH dom0 MSI-X
     # mapping fails for passthrough (v2.1), INTx (pci=nomsi) works there
