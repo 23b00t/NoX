@@ -454,6 +454,7 @@ module).
 | `nox rebuild [--all] [--switch] [--machine m] [--branch b]` | `dom0-update …`: build the branch as it is; `--all`: `update-all` without `--bump` (then the Whonix domains and kali, no new inputs; not with `--iso`) |
 | `nox rebuild --iso <vm> [--branch b]` | `dom0-update --iso <vm> …` (installer ISO from the builder straight to the VM, see "Installer"; log `~/.local/state/nox/update-iso.log`) |
 | `nox mic on\|off\|status` | dom0's microphone for the VMs with the registry field `microphone` (nox-pulse-mic, dom0/vm-audio.nix): on until `off` or the next boot, `off` ends running recordings; waybar shows "VM" in red while on |
+| `nox dns [native\|default]` | built in (src/dns.rs): where sys-net's resolver forwards the queries of every VM (through sys-firewall) and of dom0 (with `dom0TestAccess`): the network's DNS from DHCP (default), `nox.dns.servers` or DoH (`nox.dns.doh`, dnscrypt-proxy); `native` switches to the network's DNS until sys-net restarts (a captive portal's login with `nox.dns` set: its names only resolve there), `default` back |
 | `nox usb list\|attach\|detach\|allow-input …` | built in (src/usb.rs): the devices in sys-usb and their owners, attach one to a VM over USB/IP (registry `allowedOwners`; an input device asks first unless `-y`), take it back, let an input device into dom0 until it is unplugged; the service `vm-usb-auto` (`nox usb auto`) keeps the assignments (defaultOwner, VM restarts, unplugging), state in `/run/vm-usb` |
 | `nox input to <vm> [--bt] [-y]`, `nox input back [vm]` | built in (src/usb.rs): keyboard and mouse (registry `host-allow` devices the VM may own; `--bt` also the Bluetooth adapter) to a VM in one step (asks first unless `-y`), and back |
 | `nox lab list\|attach\|detach [vm]` | built in (src/lab.rs): a labTarget VM on sys-firewall's lab bridge while kali tests it |
@@ -497,7 +498,7 @@ to parse it:
   `stopping`, `stopped`, `failed`, `unknown`): the unit runs exactly as long
   as the Xen domain, and reading it needs no sudo.
 - With data: `list`, `start`/`stop`/`restart`, `pull`, `copy`, `printers`
-  (not `--menu`), `mic`, `usb`, `input`, `lab`, `doctor`, `fetch`, `test`, `rollback`, `gc`,
+  (not `--menu`), `mic`, `dns`, `usb`, `input`, `lab`, `doctor`, `fetch`, `test`, `rollback`, `gc`,
   `backup list|disks|close|prune -n`. The others (`run`, `exec`, `disp`,
   `ssh`, `clip`, `update`, `rebuild`, `xen`/`nix`/`root`, backup runs) refuse
   `--json`; `pull <vm> <file>` needs `-y` with it.

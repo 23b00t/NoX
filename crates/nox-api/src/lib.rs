@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod backup;
+pub mod dns;
 pub mod doctor;
 pub mod fetch;
 pub mod lab;

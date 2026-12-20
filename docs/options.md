@@ -2235,6 +2235,75 @@ config.nox.dev.enable
 
 
 
+### nox\.dns\.doh
+
+
+
+DNS-over-HTTPS (or DNSCrypt) servers as DNS stamps, which sys-net’s dnscrypt-proxy queries; take stamps that carry the server’s IP address (the public resolver list’s do), dnscrypt-proxy gets no other resolver to look a host name up\. Not with ` servers `\. Before a captive portal’s login nothing resolves: ` nox dns native ` switches to the DHCP servers until sys-net restarts, ` nox dns default ` back\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "sdns://AgMAAAAAAAAABzkuOS45LjkADWRucy5xdWFkOS5uZXQKL2Rucy1xdWVyeQ"
+]
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
+### nox\.dns\.servers
+
+
+
+DNS servers sys-net forwards every query to (plain DNS) instead of the ones the network hands out by DHCP\. Empty with ` doh ` empty too (default): the DHCP servers of the network sys-net is on (router, provider, a train’s captive portal)\. The chain is always VM -> sys-firewall -> sys-net; ` nox dns native ` switches to the DHCP servers until sys-net restarts\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "192.168.178.1"
+  "2001:db8::53"
+]
+```
+
+*Declared by:*
+ - [nixos/registry/vms\.nix](../nixos/registry/vms.nix)
+
+
+
 ### nox\.images
 
 
@@ -2613,8 +2682,6 @@ null
 
 ### nox\.images\.\<name>\.apps\.\<name>\.trayArgs
 
-
-
 Extra arguments for the tray start\.
 
 
@@ -2670,6 +2737,8 @@ null
 
 
 ### nox\.images\.\<name>\.apps\.\<name>\.x11
+
+
 
 Electron app over XWayland (` --ozone-platform=x11 `): a Wayland Electron window hidden to the tray can’t come back under wprs\. Default: false\.
 
@@ -5137,8 +5206,6 @@ null
 
 ### nox\.vms\.\<name>\.store\.size
 
-
-
 Size of the persistent store overlay in MB (new store paths built or fetched in the VM)\. Read by the builder (default 100000, registry/infra\.nix)\. The image is created once: a bigger value needs the existing image grown by hand (truncate, e2fsck -f, resize2fs) or deleted (empty cache)\.
 
 
@@ -5184,6 +5251,8 @@ null
 
 
 ### nox\.vms\.\<name>\.uplink
+
+
 
 Driver domain that serves the VM’s uplink (sys-firewall, sys-vpn, sys-net); null: offline\.
 

@@ -1,5 +1,5 @@
 //! dom0's calls of a domain's fixed rpc services (`nox-rpc --dom0 <service>
-//! <vm>`, through nox-relay): usb, usbip, pull, ping, lan, printers, send.
+//! <vm>`, through nox-relay): usb, usbip, pull, ping, lan, dns, printers, send.
 //! The answers come from the domain: untrusted, callers check every field.
 
 use std::io::{Read, Write};

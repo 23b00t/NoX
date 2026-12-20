@@ -4,7 +4,8 @@
 # evaluates them without the system (seconds instead of minutes).
 #
 # Asserted here: indexes, names and short aliases, MACs, store groups,
-# USB owners, GitHub agent on infrastructure VMs, uplinks, the config VM.
+# USB owners, GitHub agent on infrastructure VMs, uplinks, the config VM,
+# nox.dns (servers or doh).
 #
 # Asserted elsewhere, not repeated here: uplink name and nat
 # (vms/modules/net-config.nix), unfree only in an own image or an unfree
@@ -112,6 +113,10 @@ let
       null;
 in
 [
+  {
+    assertion = vmRegistry.dns.servers == [ ] || vmRegistry.dns.doh == [ ];
+    message = "registry (${host}): nox.dns.servers and nox.dns.doh exclude each other: plain DNS or DoH";
+  }
   {
     assertion = linkProblem == null;
     message = "registry (${host}): ${toString linkProblem}";

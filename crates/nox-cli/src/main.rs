@@ -15,6 +15,7 @@ use nox_api::{vm, ErrorKind};
 
 mod backup;
 mod copy;
+mod dns;
 mod doctor;
 mod e2e;
 mod fetch;
@@ -334,6 +335,13 @@ enum Cmd {
         #[command(subcommand)]
         action: Mic,
     },
+    /// sys-net's resolver (every VM and dom0 ask it): where it forwards
+    /// to; `native` switches to the network's DHCP DNS until sys-net
+    /// restarts (captive portal with nox.dns set), `default` back
+    Dns {
+        #[command(subcommand)]
+        action: Option<DnsCmd>,
+    },
     /// USB devices: list, attach to a VM, detach
     Usb {
         #[command(subcommand)]
@@ -651,6 +659,14 @@ enum Mic {
     Off,
     /// on or off
     Status,
+}
+
+#[derive(Subcommand)]
+enum DnsCmd {
+    /// The DNS servers the network hands out (DHCP), until sys-net restarts
+    Native,
+    /// Back to nox.dns (DoH, own servers or the network's DNS)
+    Default,
 }
 
 /// The microphone server's unit (NoX dom0/vm-audio.nix)
@@ -983,6 +999,7 @@ fn has_json(cmd: &Cmd) -> bool {
         | Cmd::Pull { .. }
         | Cmd::Copy { .. }
         | Cmd::Mic { .. }
+        | Cmd::Dns { .. }
         | Cmd::Lab { .. }
         | Cmd::Input { .. }
         | Cmd::Doctor { .. }
@@ -1151,6 +1168,11 @@ fn main() -> ExitCode {
             exec(build_program(all), a)
         }
         Cmd::Mic { action } => mic(action),
+        Cmd::Dns { action } => dns::main(match action {
+            None => dns::Action::Status,
+            Some(DnsCmd::Native) => dns::Action::Native,
+            Some(DnsCmd::Default) => dns::Action::Default,
+        }),
         Cmd::Usb { action } => match action {
             Usb::List => usb::list(),
             Usb::Attach { device, vm, yes } => usb::attach(&device, &vm, yes),
@@ -1369,6 +1391,27 @@ mod tests {
             assert_eq!(got, want);
         }
         assert!(Cli::try_parse_from(["nox", "mic"]).is_err());
+    }
+
+    #[test]
+    fn dns_commands() {
+        for (args, want) in [
+            (&["nox", "dns"][..], "status"),
+            (&["nox", "dns", "native"][..], "native"),
+            (&["nox", "dns", "default"][..], "default"),
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            let Some(Cmd::Dns { action }) = cli.command else {
+                panic!("not dns")
+            };
+            let got = match action {
+                None => "status",
+                Some(DnsCmd::Native) => "native",
+                Some(DnsCmd::Default) => "default",
+            };
+            assert_eq!(got, want);
+        }
+        assert!(Cli::try_parse_from(["nox", "dns", "cloud"]).is_err());
     }
 
     #[test]

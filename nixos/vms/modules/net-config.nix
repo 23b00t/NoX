@@ -34,10 +34,12 @@ let
   # backends are driver domains serving `bridge`; the VM gets `<net>.<index>`
   # there, `<net>.254` is the backend's address (gateway).
   uplinkBackends = {
+    # DNS: sys-net's resolver (nox.dns)
     sys-net = {
       backend = "sys-net-vm";
       bridge = "vm-uplink";
       net = "10.1.0";
+      dns = [ "10.1.0.254" ];
     };
     # Firewall between the VMs and sys-net (vms/sys-firewall), routed without
     # NAT; DNS only through its resolver
@@ -107,14 +109,8 @@ in
 
     dns = mkOption {
       type = types.listOf types.str;
-      default =
-        uplinkBackend.dns or [
-          "9.9.9.9"
-          "149.112.112.112"
-          "2620:fe::fe"
-          "2620:fe::9"
-        ];
-      defaultText = literalExpression "the uplink backend's DNS (sys-firewall: 10.6.0.254, sys-vpn: 10.4.0.254), else Quad9";
+      default = uplinkBackend.dns;
+      defaultText = literalExpression "the uplink backend's resolver (sys-net: 10.1.0.254, sys-firewall: 10.6.0.254, sys-vpn: 10.4.0.254)";
       description = "DNS servers for the guest.";
     };
 

@@ -131,6 +131,8 @@ let
       imageDomains = domains.imagesOnHost;
       # nox.links resolved (legacy.nix), null when off
       inherit (domains) links;
+      # nox.dns: sys-net's upstream resolvers (empty: the network's DHCP DNS)
+      inherit (noxFor extra host) dns;
       natIPs = map (vm: vm.ip) (builtins.filter (vm: vm.nat or false) hostVms);
       autostartNames = map (vm: vm.name) (builtins.filter (vm: vm.autostart or false) hostVms);
       dbusForwardParticipants = builtins.filter (vm: vm.enableHostDbusForward or true) hostVms;

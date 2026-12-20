@@ -76,7 +76,8 @@ in
       withDefaultPkgs = false;
     };
 
-    # Resolver for the clients on vm-fw (forwards to Quad9 through sys-net)
+    # Resolver for the clients on vm-fw (forwards to sys-net's resolver,
+    # nox.dns)
     dnsmasq = {
       enable = true;
       resolveLocalQueries = false;
@@ -85,10 +86,7 @@ in
         bind-dynamic = true;
         no-resolv = true;
         no-hosts = true;
-        server = [
-          "9.9.9.9"
-          "149.112.112.112"
-        ];
+        server = [ "10.1.0.254" ];
         cache-size = 1000;
       };
     };
@@ -97,8 +95,8 @@ in
   systemd = {
     services = {
       # As in sys-net, but "ready" means sys-net's uplink answers: ~/data/uplink
-      # = 1 in xenstore once a DNS query to Quad9 goes through (the
-      # Whonix-Gateway waits for it, modules/xen-image-domains.nix)
+      # = 1 in xenstore once a DNS query through sys-net's resolver goes
+      # through (the Whonix-Gateway waits for it, modules/xen-image-domains.nix)
       xen-uplink-state = {
         description = "Report uplink readiness to dom0 via xenstore";
         wantedBy = [ "multi-user.target" ];
@@ -109,7 +107,7 @@ in
         script = ''
           last=""
           while true; do
-            if dig +time=2 +tries=1 @9.9.9.9 . NS >/dev/null 2>&1; then state=1; else state=0; fi
+            if dig +time=2 +tries=1 @10.1.0.254 . NS >/dev/null 2>&1; then state=1; else state=0; fi
             if [ "$state" != "$last" ]; then
               xenstore-write data/uplink "$state" && last="$state"
             fi

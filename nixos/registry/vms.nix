@@ -539,6 +539,23 @@ in
       default = { };
       description = "Shared read-only store images (`storeGroup` of a VM): trust in the software, not in the VM.";
     };
+    dns = {
+      servers = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [
+          "192.168.178.1"
+          "2001:db8::53"
+        ];
+        description = "DNS servers sys-net forwards every query to (plain DNS) instead of the ones the network hands out by DHCP. Empty with `doh` empty too (default): the DHCP servers of the network sys-net is on (router, provider, a train's captive portal). The chain is always VM -> sys-firewall -> sys-net; `nox dns native` switches to the DHCP servers until sys-net restarts.";
+      };
+      doh = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "sdns://AgMAAAAAAAAABzkuOS45LjkADWRucy5xdWFkOS5uZXQKL2Rucy1xdWVyeQ" ];
+        description = "DNS-over-HTTPS (or DNSCrypt) servers as DNS stamps, which sys-net's dnscrypt-proxy queries; take stamps that carry the server's IP address (the public resolver list's do), dnscrypt-proxy gets no other resolver to look a host name up. Not with `servers`. Before a captive portal's login nothing resolves: `nox dns native` switches to the DHCP servers until sys-net restarts, `nox dns default` back.";
+      };
+    };
     network.adminPrefix = mkOption {
       type = types.str;
       default = "10.0.0";

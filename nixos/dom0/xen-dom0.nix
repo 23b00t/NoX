@@ -1035,8 +1035,9 @@ in
         bridgeConfig.Isolated = true;
       })
       // {
-        # dom0: default route via sys-net in the test phase (HTTPS/DNS/NTP
-        # only, see vms/sys-net); without dom0TestAccess dom0 is offline
+        # dom0: default route via sys-net in the test phase (HTTPS/NTP only,
+        # see vms/sys-net), DNS from sys-net's resolver (nox.dns); without
+        # dom0TestAccess dom0 is offline
         "32-vm-internal" = {
           routes = lib.mkForce (
             lib.optional (dom0TestAccess != null) {
@@ -1044,10 +1045,7 @@ in
               Gateway = "10.0.0.253";
             }
           );
-          networkConfig.DNS = lib.mkIf (dom0TestAccess != null) [
-            "9.9.9.9"
-            "149.112.112.112"
-          ];
+          networkConfig.DNS = lib.mkIf (dom0TestAccess != null) [ "10.0.0.253" ];
         };
       };
   };
