@@ -192,7 +192,7 @@ let
       # The pending mark of the new system (nox-image gc), when the run
       # ends before it became a generation
       [ -z "''${pending:-}" ] || sudo "$mark" pending -d "$pending" || true
-      rm -f "''${signed:-}"
+      rm -f "''${signed:-}" "''${unsigned:-}"
       [ -z "''${keepalive:-}" ] || kill "$keepalive" 2>/dev/null || true
     }
     trap cleanup EXIT
@@ -435,10 +435,20 @@ let
       # nix copy skips derivations dom0 already has (from earlier runs,
       # without this signature): their signature comes separately, or the
       # copy to the group builder rejects them. Once for all groups (the
-      # closures overlap)
+      # closures overlap), and only for the paths of the closure that lack
+      # it: asking the builder for every path took minutes. The .drv files
+      # as themselves (--derivation), the sources as they are (they have no
+      # deriver, --derivation rejects them)
       if [ "''${#alldrvs[@]}" -gt 0 ]; then
-        ${config.nix.package}/bin/nix store copy-sigs --substituter ssh-ng://${builderIp} \
-          -r --derivation "''${alldrvs[@]}" >/dev/null 2> >(${termFilter} >&2)
+        unsigned="$(mktemp)"
+        ${config.nix.package}/bin/nix path-info -r --derivation --sigs "''${alldrvs[@]}" |
+          ${pkgs.gawk}/bin/awk -v k=${lib.escapeShellArg "${signKeyName}:"} '!index($0, k) { print $1 }' >"$unsigned"
+        ${pkgs.gawk}/bin/awk '/\.drv$/' "$unsigned" |
+          xargs -r ${config.nix.package}/bin/nix store copy-sigs --substituter ssh-ng://${builderIp} \
+            --derivation >/dev/null 2> >(${termFilter} >&2)
+        ${pkgs.gawk}/bin/awk '!/\.drv$/' "$unsigned" |
+          xargs -r ${config.nix.package}/bin/nix store copy-sigs --substituter ssh-ng://${builderIp} \
+            >/dev/null 2> >(${termFilter} >&2)
         timing "signatures of the derivations"
       fi
       if [ "$started_builder" = 1 ] && [ "''${#others[@]}" -gt 0 ]; then
