@@ -7,6 +7,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 
@@ -84,11 +85,6 @@ pub fn parse_header(raw: &[u8]) -> Result<u64, String> {
         .ok_or_else(|| out::untrusted_line(text))
 }
 
-/// Yes to the question: y/Y/j/J first
-fn is_yes(answer: &str) -> bool {
-    answer.starts_with(['y', 'Y', 'j', 'J'])
-}
-
 fn resolve(key: &str) -> Result<Domain, Error> {
     let domains = registry::domains().map_err(|e| err(ErrorKind::Failed, format!("{e:#}")))?;
     match registry::find(&domains, key) {
@@ -145,7 +141,30 @@ fn ask(question: &str) -> Result<bool, Error> {
     let mut line = String::new();
     // EOF counts as no
     let _ = std::io::BufReader::new(tty).read_line(&mut line);
-    Ok(is_yes(line.trim_end_matches('\n')))
+    Ok(out::is_yes(line.trim_end_matches('\n')))
+}
+
+extern "C" {
+    fn setrlimit(resource: i32, rlim: *const [u64; 2]) -> i32;
+}
+
+/// The child may not write a file beyond `bytes` (RLIMIT_FSIZE: it gets
+/// SIGXFSZ at the first byte past it). Enforces the announced size while
+/// the data streams in and keeps the output a plain file, so zstd --sparse
+/// still works.
+fn limit_file_size(cmd: &mut Command, bytes: u64) {
+    use std::os::unix::process::CommandExt;
+    const RLIMIT_FSIZE: i32 = 1;
+    // SAFETY: only setrlimit runs between fork and exec (async-signal-safe)
+    unsafe {
+        cmd.pre_exec(move || {
+            let lim = [bytes, bytes];
+            if setrlimit(RLIMIT_FSIZE, &lim) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 fn kill(mut child: Child) {
@@ -162,7 +181,7 @@ fn transfer(vm: &str, name: &str, out: &Path, part: &Path, yes: bool) -> Result<
         .spawn()
         .map_err(|e| err(ErrorKind::Missing, format!("cannot run nox-rpc: {e}")))?;
     let mut stdin = child.stdin.take().expect("piped");
-    let _ = stdin.write_all(format!("get {name}\n").as_bytes());
+    let _ = crate::sys::write_child(&mut stdin, format!("get {name}\n").as_bytes());
     drop(stdin);
     let mut stdout = child.stdout.take().expect("piped");
     let Some(hdr) = read_header(&mut stdout) else {
@@ -206,16 +225,24 @@ fn transfer(vm: &str, name: &str, out: &Path, part: &Path, yes: bool) -> Result<
                 format!("cannot create {}: {e}", part.display()),
             )
         })?;
-    let zstd = Command::new("zstd")
+    let mut zstd = Command::new("zstd");
+    zstd
         // --sparse: zstd keeps the holes of disk images (kali.raw) even on
         // stdout, as `dd conv=sparse` did
         .args(["-d", "-q", "-c", "--sparse"])
         .stdin(Stdio::from(stdout))
-        .stdout(Stdio::from(file))
-        .status();
+        .stdout(Stdio::from(file));
+    limit_file_size(&mut zstd, size);
+    let zstd = zstd.status();
     let _ = child.wait();
     match zstd {
         Ok(s) if s.success() => {}
+        Ok(s) if s.signal() == Some(25) => {
+            return Err(err(
+                ErrorKind::Failed,
+                format!("{vm} sent more than the announced {size} bytes"),
+            ));
+        }
         Ok(_) => return Err(err(ErrorKind::Failed, "transfer failed")),
         Err(e) => return Err(err(ErrorKind::Missing, format!("cannot run zstd: {e}"))),
     }
@@ -381,12 +408,24 @@ mod tests {
     }
 
     #[test]
-    fn answers() {
-        for y in ["y", "Y", "yes", "j", "J", "ja"] {
-            assert!(is_yes(y));
-        }
-        for n in ["", "n", "N", " y", "no"] {
-            assert!(!is_yes(n));
-        }
+    fn file_size_limit_stops_the_writer() {
+        let dir = std::env::temp_dir().join(format!("nox-pull-limit-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out");
+        let run = |bytes: u64, count: u32| {
+            let file = File::create(&path).unwrap();
+            let mut c = Command::new("sh");
+            c.args(["-c", &format!("head -c {count} /dev/zero")])
+                .stdout(Stdio::from(file));
+            limit_file_size(&mut c, bytes);
+            c.status().unwrap()
+        };
+        assert!(run(1000, 1000).success());
+        assert_eq!(fs::metadata(&path).unwrap().len(), 1000);
+        // head dies of SIGXFSZ at the first byte past the limit
+        let s = run(1000, 100_000);
+        assert_eq!(s.signal(), Some(25));
+        assert_eq!(fs::metadata(&path).unwrap().len(), 1000);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

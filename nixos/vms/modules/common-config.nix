@@ -202,7 +202,7 @@ in
         LoginGraceTime = 30;
       };
       extraConfig = ''
-        # TCP Keepalive für stabile Verbindungen
+        # TCP keepalive for stable connections
         TCPKeepAlive yes
         ClientAliveInterval 60
         ClientAliveCountMax 3

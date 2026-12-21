@@ -123,7 +123,8 @@ let
           fi
           rm -f "$b"
           setup
-          ${postCommit}
+          # A hook runs in the repo, this from anywhere (the path unit: $HOME)
+          (cd "$repo" && ${postCommit}) || echo "nox-config: ~/outbox/config.bundle not refreshed" >&2
         done
       }
 

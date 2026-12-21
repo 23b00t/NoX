@@ -233,7 +233,7 @@ fn run(prog: &str, args: &[&str], input: Option<&[u8]>) -> Option<String> {
     };
     if let Some(data) = input {
         let mut stdin = child.stdin.take()?;
-        let _ = stdin.write_all(data);
+        let _ = crate::sys::write_child(&mut stdin, data);
     }
     let out = child.wait_with_output().ok()?;
     let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -472,8 +472,8 @@ fn xen_errors(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `xl list` (short form; the long one hangs on oxenstored since Xen 4.22):
-/// Xen domain name -> memory in MiB
+/// `xl list` (short form: no libxl config retrieval per domain): Xen domain
+/// name -> memory in MiB
 pub fn parse_xl_list(s: &str) -> HashMap<String, u64> {
     s.lines()
         .skip(1)
@@ -643,7 +643,7 @@ fn remember_pending(dir: &std::path::Path, lines: &[String]) {
 /// this machine (they no longer fail; `-vv` still lists them). The data:
 /// the lines this call acknowledged
 pub fn ack() -> ExitCode {
-    out::finish("doctor", acknowledge(), |a| {
+    out::finish("doctor ack", acknowledge(), |a| {
         if a.known.is_empty() {
             println!("nothing to acknowledge (no reported errors pending)");
             return;
@@ -688,20 +688,32 @@ pub fn split_known(lines: Vec<String>, known: &[String]) -> (Vec<String>, Vec<St
         .partition(|l| !known.contains(&normalize(l)))
 }
 
-/// The error checks' marker (file `last`: boot id, time, count of Xen error
-/// lines): what `journalctl --since` and the `xl dmesg` skip count start
-/// from. A marker of another boot counts as none: since boot (journalctl
-/// `-b`, no Xen line skipped)
-pub fn marker_state(prev: &str, boot: &str) -> (String, usize) {
+/// The error checks' marker (file `last`: boot id, time, last Xen error
+/// line): what `journalctl --since` and the `xl dmesg` lines start from. A
+/// marker of another boot counts as none: since boot (journalctl `-b`, no
+/// Xen line skipped). The line, not a count: the dmesg ring wraps and a
+/// count then skips new errors
+pub fn marker_state(prev: &str, boot: &str) -> (String, String) {
     let prev: Vec<&str> = prev.lines().collect();
     if prev.first() != Some(&boot) {
-        return ("-b".to_string(), 0);
+        return ("-b".to_string(), String::new());
     }
     let since = prev
         .get(1)
         .map_or("-b".to_string(), |ts| format!("--since=@{ts}"));
-    let xen = prev.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-    (since, xen)
+    (since, prev.get(2).map_or(String::new(), |s| s.to_string()))
+}
+
+/// The Xen error lines after the marker's line (its last occurrence); all
+/// of them if the marker is empty or has left the ring
+pub fn after_marker<'a>(errs: &'a [String], last: &str) -> &'a [String] {
+    if last.is_empty() {
+        return errs;
+    }
+    match errs.iter().rposition(|l| l == last) {
+        Some(i) => &errs[i + 1..],
+        None => errs,
+    }
 }
 
 /// `mark`: `nox doctor --mark` moves the marker (writes `last`); every other
@@ -858,7 +870,7 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
                 .spawn()
                 .and_then(|mut c| {
                     if let Some(mut i) = c.stdin.take() {
-                        let _ = i.write_all(b"true\0");
+                        let _ = crate::sys::write_child(&mut i, b"true\0");
                     }
                     c.wait_with_output()
                 });
@@ -1063,7 +1075,7 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
         .trim()
         .to_string();
     let prev = fs::read_to_string(dir.join("last")).unwrap_or_default();
-    let (since, before) = marker_state(&prev, &boot);
+    let (since, last_xen) = marker_state(&prev, &boot);
     let kerr: Vec<String> = output(
         "journalctl",
         &["-k", "-p", "err", "-q", "--no-pager", &since],
@@ -1079,13 +1091,14 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
     let xerr = match run("sudo", &["-n", "xl", "dmesg"], None) {
         Some(xd) => {
             // Xen's own lines only: (dN) lines are guest consoles. The ring
-            // keeps the whole boot: the count of the last run marks the new ones
+            // keeps the boot until it wraps: the last line of the last run
+            // marks the new ones
             let errs = xen_errors(&xd);
-            let fresh = errs.iter().skip(before).cloned().collect();
+            let fresh = after_marker(&errs, &last_xen).to_vec();
             let (new, old) = split_known(fresh, &known);
             errors_row(&mut t, "xl dmesg", &new, &old);
             remember_pending(&dir, &new);
-            errs.len()
+            errs.last().cloned().unwrap_or(last_xen)
         }
         None => {
             t.row(
@@ -1093,7 +1106,7 @@ pub fn run_doctor(verbose: u8, mark: bool) -> ExitCode {
                 "xl dmesg",
                 "sudo -n xl dmesg refused (NoX sudo rule missing?)",
             );
-            0
+            last_xen
         }
     };
     if mark {
@@ -1983,7 +1996,7 @@ fn wl_copy(text: Option<&str>) {
     let mut code = None;
     if let Ok(mut child) = cmd.spawn() {
         if let (Some(data), Some(mut stdin)) = (text, child.stdin.take()) {
-            let _ = stdin.write_all(data.as_bytes());
+            let _ = crate::sys::write_child(&mut stdin, data.as_bytes());
         }
         code = child.wait().ok().and_then(|s| s.code());
     }
@@ -2167,14 +2180,26 @@ sys-net-vm                                   5  1023     2     -b----     370.2"
     #[test]
     fn error_marker_state() {
         // no marker, or one of another boot: since boot, nothing skipped
-        assert_eq!(marker_state("", "b1"), ("-b".to_string(), 0));
-        assert_eq!(marker_state("b0\n100\n7\n", "b1"), ("-b".to_string(), 0));
-        // same boot: since the marker's time, its Xen count skipped
+        let none = (String::from("-b"), String::new());
+        assert_eq!(marker_state("", "b1"), none);
+        assert_eq!(marker_state("b0\n100\n(XEN) e1\n", "b1"), none);
+        // same boot: since the marker's time, its last Xen line skipped
         assert_eq!(
-            marker_state("b1\n100\n7\n", "b1"),
-            ("--since=@100".to_string(), 7)
+            marker_state("b1\n100\n(XEN) e1\n", "b1"),
+            ("--since=@100".to_string(), "(XEN) e1".to_string())
         );
-        assert_eq!(marker_state("b1\n", "b1"), ("-b".to_string(), 0));
+        assert_eq!(marker_state("b1\n", "b1"), none);
+    }
+
+    #[test]
+    fn xen_lines_after_marker() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let errs = l(&["e1", "e2", "e3"]);
+        assert_eq!(after_marker(&errs, "e2"), ["e3"]);
+        assert!(after_marker(&errs, "e3").is_empty());
+        assert_eq!(after_marker(&errs, "").len(), 3);
+        // the ring wrapped: the marker line is gone, everything is new
+        assert_eq!(after_marker(&l(&["e4", "e5"]), "e2").len(), 2);
     }
 
     #[test]

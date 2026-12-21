@@ -10,6 +10,8 @@
 //! - `data` is the command's own type from the modules below; it may be
 //!   there next to an error (e.g. `nox restart a b`: what happened to each
 //!   VM, one of them failed).
+//! - An optional value without one is `null` in `data`, never left out:
+//!   every reply of a command has the same fields.
 //! - [`SCHEMA`] goes up on an incompatible change. New fields are not one:
 //!   readers ignore what they do not know.
 //!
@@ -32,7 +34,7 @@ pub mod usb;
 pub mod vm;
 
 /// Version of the JSON interface
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// What `nox --json …` writes to stdout
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -169,7 +171,7 @@ mod tests {
         let ok: Reply<vm::Mic> = Reply::new("mic status", Some(vm::Mic { on: true }), None);
         assert_eq!(
             serde_json::to_string(&ok).unwrap(),
-            r#"{"schema":1,"command":"mic status","ok":true,"data":{"on":true}}"#
+            r#"{"schema":2,"command":"mic status","ok":true,"data":{"on":true}}"#
         );
         assert_eq!(ok.exit_code(), 0);
         let bad: Reply<vm::Mic> = Reply::new(
@@ -180,14 +182,14 @@ mod tests {
         let text = serde_json::to_string(&bad).unwrap();
         assert_eq!(
             text,
-            r#"{"schema":1,"command":"usb attach","ok":false,"error":{"kind":"conflict","message":"chat is not running"}}"#
+            r#"{"schema":2,"command":"usb attach","ok":false,"error":{"kind":"conflict","message":"chat is not running"}}"#
         );
         assert_eq!(bad.exit_code(), 5);
         let back: Reply<vm::Mic> = serde_json::from_str(&text).unwrap();
         assert_eq!(back, bad);
         // Readers ignore fields they do not know
         let newer: Reply<vm::Mic> = serde_json::from_str(
-            r#"{"schema":1,"command":"mic status","ok":true,"data":{"on":false,"since":3},"extra":1}"#,
+            r#"{"schema":2,"command":"mic status","ok":true,"data":{"on":false,"since":3},"extra":1}"#,
         )
         .unwrap();
         assert_eq!(newer.data, Some(vm::Mic { on: false }));

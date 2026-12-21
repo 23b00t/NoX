@@ -1,7 +1,8 @@
 # Reference of NoX's config options (nox.vms, nox.images, nox.roles,
 # nox.apps, nox.infra, nox.storeGroups, nox.builders, nox.network, nox.desktop,
-# nox.desktopEntries, dom0's nox.unfree and nox.dev) as Markdown: `nix build
-# .#options-doc`, copied to docs/options.md. Only the option declarations
+# nox.desktopEntries, dom0's nox.unfree, nox.dev, nox.user, nox.disk and
+# nox.configVm) as Markdown: `nix build .#options-doc`, copied to
+# docs/options.md. Only the option declarations
 # are evaluated (no NixOS system): the registry schema and dom0's modules
 # that declare nox options.
 {
@@ -18,6 +19,11 @@ let
       ../nixos/dom0/tools/desktop-entries.nix
       ../nixos/dom0/unfree.nix
       ../nixos/development/options.nix
+      # nox.user, nox.disk, nox.configVm (their modules also set NixOS
+      # options; disko's own options are left out)
+      ../nixos/dom0/user.nix
+      (import ../nixos/modules/disk.nix { self.inputs.disko.nixosModules.disko = { }; })
+      ../nixos/roles/config.nix
       {
         # The desktop modules also set NixOS options, which don't exist here
         _module.check = false;
@@ -27,7 +33,8 @@ let
     specialArgs.host = null;
   };
   doc = nixosOptionsDoc {
-    options = builtins.removeAttrs eval.options [ "_module" ];
+    # Only nox.*: roles/config.nix also brings services.lazygit
+    options = { inherit (eval.options) nox; };
     # Links to the declarations relative to the repo
     transformOptions =
       opt:

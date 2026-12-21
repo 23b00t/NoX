@@ -673,6 +673,30 @@ signed integer
 
 
 
+### nox\.configVm\.editor
+
+
+
+Editor of the config VM (` nox-config edit `); the GUI ones (kate, gnome-text-editor, vscodium, zed) show up in dom0 over wprs\.
+
+
+
+*Type:*
+one of “gnome-text-editor”, “helix”, “kate”, “nano”, “nvim”, “vscodium”, “zed”
+
+
+
+*Default:*
+
+```nix
+"nano"
+```
+
+*Declared by:*
+ - [nixos/roles/config\.nix](../nixos/roles/config.nix)
+
+
+
 ### nox\.desktop\.compositor
 
 
@@ -2618,9 +2642,36 @@ config.nox.dev.enable
 
 
 
+### nox\.disk\.device
+
+
+
+The disk ` nox-install ` partitions (GPT, ESP 1 GB, LUKS2 + ext4) and the machine boots from; null: fileSystems come from the hardware-configuration\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"/dev/disk/by-id/nvme-Samsung_SSD_990_PRO_1TB_S7HDNU0YA17855X"
+```
+
+
+
 ### nox\.dns\.doh
-
-
 
 DNS-over-HTTPS (or DNSCrypt) servers as DNS stamps, which sys-net’s dnscrypt-proxy queries; take stamps that carry the server’s IP address (the public resolver list’s do), dnscrypt-proxy gets no other resolver to look a host name up\. Not with ` servers `\. Before a captive portal’s login nothing resolves: ` nox dns native ` switches to the DHCP servers until sys-net restarts, ` nox dns default ` back\.
 
@@ -2688,6 +2739,8 @@ list of string
 
 
 ### nox\.images
+
+
 
 Image domains (upstream disk images: Whonix, Kali); manual steps in the docs\. Their ` apps ` only give dom0’s desktop entries (` package ` and ` install ` are not used, the image brings the software)\.
 
@@ -4379,6 +4432,30 @@ list of string
 
 
 
+### nox\.user
+
+
+
+dom0’s user: its account (wheel, not a trusted Nix user), autologin into the desktop session, input proxy (xen-usb), nox-rpc questions, VNC sockets\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"user"
+```
+
+*Declared by:*
+ - [nixos/dom0/user\.nix](../nixos/dom0/user.nix)
+
+
+
 ### nox\.vmModule
 
 
@@ -5121,7 +5198,7 @@ null
 
 
 
-Outgoing traffic the VM may send through sys-firewall; null: everything\. DNS always through sys-firewall’s resolver\.
+Outgoing traffic the VM may send through sys-firewall; null: everything\. DNS always through sys-firewall’s resolver\. sys-firewall binds each vif to its MAC and registry address, so another VM cannot send as this one\.
 
 
 
@@ -5182,8 +5259,6 @@ string
 
 
 ### nox\.vms\.\<name>\.explorer
-
-
 
 File manager ` explorer ` (Mod+E in dom0) opens in the VM: yazi in foot (roles dev, desktop, browser) or Thunar (installed with its plugins, like ` apps.thunar `)\. Default: not offered\.
 
@@ -5254,6 +5329,8 @@ null
 
 
 ### nox\.vms\.\<name>\.hasDisposable
+
+
 
 Adds the VM’s disposable ` disp-<name> ` (` nox disp --from <name> `): the same role, apps, module and fields, but empty on every start, label of ` disp `, index + 100, short ` d<short> `, no backup, no autostart, no desktop entries\. Needs a role and a store group (an own store image is not supported yet)\. Default: false\.
 

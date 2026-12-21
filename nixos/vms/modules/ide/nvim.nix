@@ -45,7 +45,7 @@ in
     ];
 
     programs = {
-      # für statisch gelinkte Binaries in nvim
+      # for statically linked binaries in nvim
       nix-ld.enable = true;
       nix-ld.libraries = with pkgs; [ icu ];
 

@@ -80,3 +80,25 @@ pub struct GcReport {
     pub keep: u32,
     pub dry_run: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_options_are_null() {
+        let e = RollbackEntry {
+            kind: EntryKind::Mark,
+            generation: None,
+            time: 1,
+            runner: "/nix/store/x".into(),
+            running_system: false,
+            current: false,
+            mark: true,
+        };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["generation"], serde_json::Value::Null);
+        let back: RollbackEntry = serde_json::from_value(v).unwrap();
+        assert_eq!(back, e);
+    }
+}

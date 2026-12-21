@@ -4,7 +4,8 @@
 # list; `--menu` (menu entry "Find printers"): rofi, the chosen printer's
 # address goes into vm-clip's store (paste with Mod+Alt+V into a VM, e.g.
 # for `vm-print <ip> <file>`) and into dom0's clipboard. Starts sys-print
-# when it isn't running (polkit asks); it keeps running for printing.
+# when it isn't running (polkit allows the registry's units); it keeps
+# running for printing.
 {
   lib,
   vmRegistry,

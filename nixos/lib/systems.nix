@@ -142,7 +142,7 @@ let
         builtins.unsafeDiscardStringContext (machine.noxInstall { }).config.system.build.toplevel.drvPath
       );
     }
-    # a machine with the Whonix gateway in its registry (xmg): also the minimal
+    # a machine with the Whonix gateway in its registry: also the minimal
     # installation that keeps it (what nox-install offers)
     //
       lib.optionalAttrs

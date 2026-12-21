@@ -196,7 +196,7 @@ fn ask(q: &str) -> bool {
         return false;
     }
     log_line(&format!("nox backup: {q} [y/N] {}", a.trim()));
-    matches!(a.trim(), "y" | "Y")
+    out::is_yes(&a)
 }
 
 fn prompt(q: &str) -> Option<String> {

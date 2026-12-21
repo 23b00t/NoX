@@ -20,16 +20,45 @@ pub fn default_sigpipe() {
     }
 }
 
+/// Disposition bookkeeping: (permanently ignored, writers in flight)
+static SIGPIPE_STATE: std::sync::Mutex<(bool, usize)> = std::sync::Mutex::new((false, 0));
+
+fn set_sigpipe(handler: usize) {
+    const SIGPIPE: i32 = 13;
+    // SAFETY: signal() with SIG_DFL/SIG_IGN installs no handler code
+    unsafe {
+        signal(SIGPIPE, handler);
+    }
+}
+
 /// SIGPIPE ignored again (Rust's own default): for runs that write into
 /// pipes of other processes (nox backup), a reader that ends early is an
 /// error to report, not the end of nox
 pub fn ignore_sigpipe() {
-    const SIGPIPE: i32 = 13;
     const SIG_IGN: usize = 1;
-    // SAFETY: called before the threads of the run start
-    unsafe {
-        signal(SIGPIPE, SIG_IGN);
+    let mut st = SIGPIPE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.0 = true;
+    set_sigpipe(SIG_IGN);
+}
+
+/// Writes `data` into the stdin of a child process. A child that already
+/// exited gives an `Err(EPIPE)` here instead of killing nox with SIGPIPE
+/// (the default disposition only serves `nox list | head` on stdout).
+pub fn write_child<W: std::io::Write>(w: &mut W, data: &[u8]) -> std::io::Result<()> {
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    {
+        let mut st = SIGPIPE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.1 += 1;
+        set_sigpipe(SIG_IGN);
     }
+    let r = w.write_all(data);
+    let mut st = SIGPIPE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.1 -= 1;
+    if st.1 == 0 && !st.0 {
+        set_sigpipe(SIG_DFL);
+    }
+    r
 }
 
 /// Replaces this process with `prog args…`; returns only if that fails.
@@ -135,6 +164,16 @@ mod tests {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
         assert_eq!(shell_quote("$(rm -rf ~)"), "'$(rm -rf ~)'");
         assert_eq!(shell_quote("a\nb"), "'a\nb'");
+    }
+
+    #[test]
+    fn write_to_dead_child_is_an_error() {
+        default_sigpipe();
+        let mut child = Command::new("true").stdin(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        child.wait().unwrap();
+        let big = vec![0u8; 1 << 20];
+        assert!(write_child(&mut stdin, &big).is_err());
     }
 
     #[test]

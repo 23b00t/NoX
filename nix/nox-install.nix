@@ -457,7 +457,10 @@ writeShellApplication {
     fi
 
     step "4/9 Host"
-    hosts="$(find "$dir/machines" -mindepth 2 -maxdepth 2 -name hardware-configuration.nix -printf '%h\n' | xargs -rn1 basename | sort)"
+    hosts=""
+    if [ -d "$dir/machines" ]; then
+      hosts="$(find "$dir/machines" -mindepth 2 -maxdepth 2 -name hardware-configuration.nix -printf '%h\n' | xargs -rn1 basename | sort)"
+    fi
     if [ "$new_config" = 1 ]; then
       hosts=""
       [ -n "$host" ] || host="$(ask_default "Name of this machine (host name):" nox)"
@@ -874,6 +877,15 @@ writeShellApplication {
     # The minimal installation (nox.install); `nox update` builds the rest
     minimal="(builtins.getFlake \"$ref\").nixosConfigurations.\"$host\".noxInstall { keep = [ $keep ]; }"
 
+    # State volume sizes of the builders (their microvm.volumes); evaluated
+    # before the disk is erased
+    sizes=""
+    if [ -n "$builders" ]; then
+      blist=""
+      for b in $builders; do blist="$blist \"$b\""; done
+      sizes="$(nix eval --raw "$ref#nixosConfigurations.\"$host\".noxInstall" --apply "f: let c = (f { keep = [ $keep ]; }).config; size = b: (builtins.head (builtins.filter (v: v.image == \"builder.img\") (builtins.getAttr b c.microvm.vms).config.config.microvm.volumes)).size; in builtins.concatStringsSep \" \" (map (b: b + \"=\" + toString (size b)) [ $blist ])")"
+    fi
+
     step "6/9 Disk (erases it)"
     if [ ! -e "$device" ]; then
       echo "$device not found. Disks here:" >&2
@@ -929,9 +941,6 @@ writeShellApplication {
     # its size from the VM's microvm.volumes; microvm.nix creates a volume
     # only when it is missing) and dom0's login keys
     if [ -n "$builders" ]; then
-      blist=""
-      for b in $builders; do blist="$blist \"$b\""; done
-      sizes="$(nix eval --raw "$ref#nixosConfigurations.\"$host\".noxInstall" --apply "f: let c = (f { keep = [ $keep ]; }).config; size = b: (builtins.head (builtins.filter (v: v.image == \"builder.img\") (builtins.getAttr b c.microvm.vms).config.config.microvm.volumes)).size; in builtins.concatStringsSep \" \" (map (b: b + \"=\" + toString (size b)) [ $blist ])")"
       for bs in $sizes; do
         b="''${bs%%=*}"
         mb="''${bs#*=}"
@@ -1088,7 +1097,9 @@ writeShellApplication {
     if [ "$dry_run" = 1 ]; then
       echo "dry-run: nixos-enter --root /mnt -c 'passwd $user'"
     else
-      until nixos-enter --root /mnt -c "passwd $user"; do :; done
+      until nixos-enter --root /mnt -c "passwd $user"; do
+        yes_no "passwd failed. Try again? (otherwise $user has no password)" || break
+      done
     fi
     rm -rf "$keys"
 

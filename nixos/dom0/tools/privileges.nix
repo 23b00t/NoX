@@ -147,8 +147,8 @@ in
         [
           # Level 2: nox gc, nox rollback (the confirmation is nox's)
           "/run/current-system/sw/bin/nox-priv *"
-          # nox doctor (Xen's log, `memory <vm>`: the short list only, the
-          # long form hangs on oxenstored), nox disp (free memory before a
+          # nox doctor (Xen's log, `memory <vm>`: the short list, it
+          # needs no libxl config retrieval), nox disp (free memory before a
           # start), nox fetch (memory, threads, Xen version)
           "${xl} dmesg"
           "${xl} list"

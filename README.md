@@ -483,7 +483,7 @@ Its types are the crate `nox-api` (crates/nox-api), which a program can use
 to parse it:
 
 ```json
-{"schema":1,"command":"usb attach","ok":false,"error":{"kind":"conflict","message":"chat is not running"}}
+{"schema":2,"command":"usb attach","ok":false,"error":{"kind":"conflict","message":"chat is not running"}}
 ```
 
 - `data`: the command's result (`nox_api::vm::VmList` for `list`, …); it can
@@ -511,6 +511,8 @@ to parse it:
   `backup list|disks|close|prune -n`. The others (`run`, `exec`, `disp`,
   `ssh`, `clip`, `update`, `rebuild`, `xen`/`nix`/`root`, backup runs) refuse
   `--json`; `pull <vm> <file>` needs `-y` with it.
+- A field without a value is `null`, never left out; `command` names the
+  subcommand (`doctor ack`).
 - `schema` goes up on an incompatible change; new fields are not one.
 
 Which commit runs: `nixos-version --configuration-revision` in dom0 prints the
@@ -567,6 +569,14 @@ flakes such as zen-browser-flake) count as their upstream delivers them on
 GitHub: a compromised upstream reaches the next bump. Nix fetches a GitHub
 input as GitHub's archive of the locked revision, so GitHub itself is
 trusted to deliver the content of the commit that was checked.
+
+Client vifs are bound in sys-firewall (`vm-fw`) and sys-usb (the USB/IP
+link): a VM sends there only with the MAC dom0 gave its vif and the address
+the registry gives it (IPv4 and ARP, everything else is dropped), so rules
+keyed on the source address (`egress`, the USB/IP clients) hold against a
+VM sending as another one. Not bound: the VMs directly on sys-net
+(`vm-uplink`) or sys-vpn (`vm-vpn`), kali's lab bridge and the
+Whonix-Gateway's link.
 
 [xen-support]: https://xenbits.xen.org/docs/unstable/SUPPORT.html
 [lanza-xen]: https://github.com/nix-community/lanzaboote/pull/387

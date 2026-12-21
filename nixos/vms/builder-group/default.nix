@@ -60,9 +60,17 @@ let
     t0=$SECONDS
     t_start=$SECONDS
 
-    roots="${stateDir}/images/roots-$machine"
-    rm -rf "$roots"
-    mkdir -p "$roots" ${stateDir}/image-sha
+    # Roots of the run in a directory of its own: the roots of the manifest on
+    # disk stay until the new manifest is written
+    # (before the first such run: the plain roots-<machine>)
+    cur="${stateDir}/images/roots-$machine.current"
+    old="${stateDir}/images/roots-$machine"
+    [ ! -e "$cur" ] || old="$(cat "$cur")"
+    for r in "${stateDir}/images/roots-$machine".*; do
+      [ ! -d "$r" ] || [ "$r" = "$old" ] || rm -rf "$r"
+    done
+    mkdir -p ${stateDir}/images ${stateDir}/image-sha
+    roots="$(mktemp -d "${stateDir}/images/roots-$machine.XXXXXX")"
     manifest="${stateDir}/images/$machine.manifest"
     : > "$manifest.new"
     for a in "$@"; do
@@ -81,6 +89,9 @@ let
       echo "$dir $out $(cat "$c") $(stat -L -c %s "$out")" >> "$manifest.new"
     done
     mv -f "$manifest.new" "$manifest"
+    echo "$roots" > "$cur.new"
+    mv -f "$cur.new" "$cur"
+    [ -z "$old" ] || rm -rf "$old"
     rm -f "$manifest.sig"
     ${pkgs.openssh}/bin/ssh-keygen -q -Y sign -n nox-image -f "$imagekey" "$manifest"
     timing "manifest ($# store images)"

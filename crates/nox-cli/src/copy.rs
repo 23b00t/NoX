@@ -8,7 +8,6 @@
 //! section `copy`.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -45,10 +44,25 @@ struct Split {
 }
 
 /// From a VM when there are at least three arguments and the first two are
-/// guests; the target must be a guest
-fn split(args: &[OsString], guests: &[String]) -> Result<Split, Error> {
+/// guests; the target must be a guest. If the second is also a path in
+/// dom0 (`local`), both readings exist: refused, `./name` is the file
+fn split(
+    args: &[OsString],
+    guests: &[String],
+    local: impl Fn(&OsStr) -> bool,
+) -> Result<Split, Error> {
     let is_guest = |a: &OsString| a.to_str().is_some_and(|s| guests.iter().any(|g| g == s));
     let from = args.len() >= 3 && is_guest(&args[0]) && is_guest(&args[1]);
+    if from && local(&args[1]) {
+        let (a, b) = (args[0].to_string_lossy(), args[1].to_string_lossy());
+        return Err(err(
+            ErrorKind::Usage,
+            format!(
+                "ambiguous: {b} is a VM and a path here; to copy from {a} to {b} \
+                 run it where no {b} exists, for the file {b} in dom0 write ./{b}"
+            ),
+        ));
+    }
     let rest = &args[usize::from(from)..];
     let (to, paths) = rest
         .split_first()
@@ -126,7 +140,7 @@ fn spawn_send(from: &str, input: Vec<u8>, stderr: Stdio) -> Result<Child, Error>
         .map_err(|e| spawn_err("nox-rpc", e))?;
     let mut stdin = child.stdin.take().expect("piped");
     std::thread::spawn(move || {
-        let _ = stdin.write_all(&input);
+        let _ = crate::sys::write_child(&mut stdin, &input);
     });
     Ok(child)
 }
@@ -254,7 +268,7 @@ fn run_inner(req: &Req) -> Result<(Outcome<CopyReport>, String), Error> {
     let guests = registry::section::<Section>("copy")
         .map_err(|e| err(ErrorKind::Failed, format!("{e:#}")))?
         .guests;
-    let split = split(&req.args, &guests)?;
+    let split = split(&req.args, &guests, |p| Path::new(p).exists())?;
     let summary = summary(split.from.as_deref(), &split.paths)?;
     let (entries, bytes) = parse_summary(&summary)
         .ok_or_else(|| err(ErrorKind::Failed, format!("unexpected summary: {summary}")))?;
@@ -342,35 +356,54 @@ mod tests {
 
     #[test]
     fn from_dom0() {
-        let s = split(&os(&["a", "x", "y"]), &guests()).unwrap();
+        let s = split(&os(&["a", "x", "y"]), &guests(), |_| false).unwrap();
         assert_eq!(s.from, None);
         assert_eq!(s.to, "a");
         assert_eq!(s.paths, os(&["x", "y"]));
         // two arguments: the first is the target even if both are guests
-        let s = split(&os(&["a", "b"]), &guests()).unwrap();
+        let s = split(&os(&["a", "b"]), &guests(), |_| false).unwrap();
         assert_eq!((s.from, s.to, s.paths), (None, "a".into(), os(&["b"])));
     }
 
     #[test]
     fn from_a_vm() {
-        let s = split(&os(&["a", "b", "docs"]), &guests()).unwrap();
+        let s = split(&os(&["a", "b", "docs"]), &guests(), |_| false).unwrap();
         assert_eq!(s.from.as_deref(), Some("a"));
         assert_eq!(s.to, "b");
         assert_eq!(s.paths, os(&["docs"]));
         // second not a guest: dom0's files, target a
-        let s = split(&os(&["a", "x", "y"]), &guests()).unwrap();
+        let s = split(&os(&["a", "x", "y"]), &guests(), |_| false).unwrap();
         assert_eq!(s.from, None);
         // first not a guest: target is not one
-        let e = split(&os(&["x", "a", "y"]), &guests()).unwrap_err();
+        let e = split(&os(&["x", "a", "y"]), &guests(), |_| false).unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotFound);
         assert_eq!(e.message, "x: no such VM");
     }
 
     #[test]
+    fn dom0_path_named_like_a_vm() {
+        // both readings exist: refused
+        let e = split(&os(&["a", "b", "x"]), &guests(), |p| p == "b").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Usage);
+        assert!(e.message.contains("ambiguous"), "{}", e.message);
+        // ./b is not a guest name: dom0's file, target a
+        let s = split(&os(&["a", "./b", "x"]), &guests(), |p| p == "b").unwrap();
+        assert_eq!(
+            (s.from, s.to, s.paths),
+            (None, "a".into(), os(&["./b", "x"]))
+        );
+        // no such path in dom0: from a to b
+        let s = split(&os(&["a", "b", "x"]), &guests(), |_| false).unwrap();
+        assert_eq!(s.from.as_deref(), Some("a"));
+        // only two arguments are never "from"
+        assert!(split(&os(&["a", "b"]), &guests(), |_| true).is_ok());
+    }
+
+    #[test]
     fn unknown_target() {
-        let e = split(&os(&["nope", "f"]), &guests()).unwrap_err();
+        let e = split(&os(&["nope", "f"]), &guests(), |_| false).unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotFound);
-        let e = split(&os(&["a", "f"]), &[]).unwrap_err();
+        let e = split(&os(&["a", "f"]), &[], |_| false).unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotFound);
     }
 

@@ -14,7 +14,7 @@ _nox() {
   fi
   local cur=${COMP_WORDS[COMP_CWORD]} cmd=${COMP_WORDS[1]-} words="" i n=0
   if [ "$COMP_CWORD" -eq 1 ]; then
-    words="list ls start stop restart disp backup pull run exec ssh clip copy printers update rebuild usb input lab doctor fetch rollback gc xen nix root help --json --help --version"
+    words="list ls start stop restart disp backup pull run exec ssh clip copy printers update rebuild mic dns usb input lab doctor fetch test rollback gc xen nix root help --json --help --version"
     mapfile -t COMPREPLY < <(compgen -W "$words" -- "$cur")
     return
   fi
@@ -57,34 +57,39 @@ _nox() {
       fi
       ;;
     backup)
-      # home: <vm>… | --all; --full [--level N] <vm>[:disk,…] | dom0 | builder | --all
+      # [--level N] <vm>[:disk,…] | dom0 | builder | --all
       if [ "$n" -eq 0 ]; then
-        words="$(_nox_vms) --all --full --level restore disks list prune close help"
-        [[ " ${COMP_WORDS[*]} " == *" --full "* ]] && words="$words dom0 builder"
+        words="$(_nox_vms) dom0 builder --all --level restore disks list prune close help"
       else
         case "${COMP_WORDS[2]}" in
-          restore) words="$(_nox_vms) dom0 builder --all --full --from" ;;
+          restore) words="$(_nox_vms) dom0 builder --all --from" ;;
           disks) words="$(_nox_vms) --all" ;;
-          prune) if [ "$n" -eq 1 ]; then words="home full"; else words="$(_nox_vms) dom0 builder --keep -n"; fi ;;
+          prune) words="$(_nox_vms) dom0 builder --keep -n" ;;
           list | close | help) words="" ;;
-          *) words="$(_nox_vms) dom0 builder --all --full --level" ;;
+          *) words="$(_nox_vms) dom0 builder --all --level" ;;
         esac
       fi
       ;;
     pull) if [ "$n" -eq 0 ]; then words="$(_nox_vms)"; else words="-y --yes"; fi ;;
-    update) words="--all --switch --machine --branch" ;;
-    rebuild) words="--all --switch --iso --machine --branch" ;;
+    update) words="--all -y --yes --switch --machine --branch --parallel --max-jobs --cores --builder" ;;
+    rebuild) words="--all -y --yes --switch --iso --machine --branch --parallel --max-jobs --cores --builder" ;;
+    mic) [ "$n" -eq 0 ] && words="on off status" ;;
+    dns) [ "$n" -eq 0 ] && words="native default" ;;
+    fetch) words="--share" ;;
+    test) words="--record --needles --list" ;;
     rollback)
       if [ "$n" -eq 0 ]; then words="$(_nox_vms)"
       elif [ "${COMP_WORDS[COMP_CWORD - 1]}" = --gen ]; then words="mark"
-      else words="--gen --mark --unmark --reset"; fi
+      else words="--gen --mark --unmark --reset -y --yes"; fi
       ;;
-    gc) words="--keep --dry-run" ;;
+    gc) words="--keep --dry-run -n -y --yes" ;;
     usb)
       if [ "$n" -eq 0 ]; then
         words="list ls attach detach allow-input"
       elif [ "${COMP_WORDS[2]}" = attach ] && [ "$n" -eq 2 ]; then
         words="$(_nox_vms)"
+      elif [ "${COMP_WORDS[2]}" = attach ]; then
+        words="-y --yes"
       fi
       ;;
     lab)
@@ -107,7 +112,7 @@ _nox() {
         words="to back"
       elif [ "$n" -eq 1 ]; then
         words="$(_nox_vms)"
-        [ "${COMP_WORDS[2]}" = to ] && words="$words --bt"
+        [ "${COMP_WORDS[2]}" = to ] && words="$words --bt -y --yes"
       fi
       ;;
   esac

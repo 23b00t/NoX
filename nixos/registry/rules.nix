@@ -3,7 +3,7 @@
 # asserts them (dom0/base.nix), and mkSystems' `checks.<system>.registry-<host>`
 # evaluates them without the system (seconds instead of minutes).
 #
-# Asserted here: indexes, names and short aliases, MACs, store groups,
+# Asserted here: indexes, names and short aliases, MACs, store groups, memory,
 # USB owners, GitHub agent on infrastructure VMs, uplinks, the config VM,
 # nox.dns (servers or doh).
 #
@@ -70,6 +70,18 @@ let
   undeclaredGroup = builtins.filter (
     vm: vm.storeGroup or null != null && !builtins.elem vm.storeGroup declaredGroups
   ) allVms;
+  # Names the scripts accept (disp-backup name_ok, builder-images, hostname
+  # `<name>-vm`)
+  nameOk = n: builtins.match "[a-z0-9][a-z0-9-]{0,31}" n != null;
+  badName = builtins.filter (n: !nameOk n) (
+    map (d: d.name) domains
+    ++ builtins.filter (s: s != null) (map (d: d.short or null) domains)
+    ++ declaredGroups
+  );
+  # memoryMax grows the VM from `memory` by hotplug: needs memory, not below it
+  badMemory = builtins.filter (
+    vm: vm.memoryMax or null != null && (vm.memory or null == null || vm.memoryMax < vm.memory)
+  ) vmRegistry.vms;
   # USB inventory owners: "host" or a domain that is defined, enabled here or not
   unknownOwner = lib.concatMap (
     dev:
@@ -129,6 +141,18 @@ in
   {
     assertion = sameShort == { };
     message = "registry (${host}): short aliases must be unique: ${describe "short" sameShort}";
+  }
+  {
+    assertion = badName == [ ];
+    message = "registry (${host}): names, short aliases and store groups must match [a-z0-9][a-z0-9-]{0,31} (backup, group builders and host names reject others): ${lib.concatStringsSep ", " badName}";
+  }
+  {
+    assertion = badMemory == [ ];
+    message = "registry (${host}): memoryMax needs memory and must not be below it (memoryMax = null: fixed size): ${
+      lib.concatMapStringsSep ", " (
+        vm: "${vm.name} (memory ${toString (vm.memory or null)}, memoryMax ${toString vm.memoryMax})"
+      ) badMemory
+    }";
   }
   {
     assertion = missingUplink == [ ];

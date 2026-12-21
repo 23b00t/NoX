@@ -168,12 +168,29 @@ impl Manifest {
     }
 }
 
-/// A name as the user gets to see it: no control characters, at most 60
-/// characters (60 chars of UTF-8 fit a header line).
+/// Unicode format characters (category Cf) and the line/paragraph
+/// separators: invisible or reordering, they can make a name read as
+/// something else (U+202E right-to-left override)
+fn is_format(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}'
+        | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}'
+        | '\u{FFF9}'..='\u{FFFB}' | '\u{E0001}' | '\u{E0020}'..='\u{E007F}')
+}
+
+/// A name as the user gets to see it: no control or format characters, at
+/// most 60 characters (60 chars of UTF-8 fit a header line).
 pub fn display_name(name: &str) -> String {
     let clean: String = name
         .chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c.is_control() || is_format(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect();
     if clean.chars().count() > 60 {
         clean.chars().take(59).collect::<String>() + "…"
@@ -216,6 +233,14 @@ pub fn read_status<R: BufRead>(r: &mut R) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_name_hides_format_characters() {
+        assert_eq!(display_name("invoice\u{202e}fdp.exe"), "invoice?fdp.exe");
+        assert_eq!(display_name("a\u{200b}b\u{2066}c\u{feff}"), "a?b?c?");
+        assert_eq!(display_name("a\nb"), "a?b");
+        assert_eq!(display_name("plain ä.txt"), "plain ä.txt");
+    }
 
     #[test]
     fn set_blocking_clears_nonblock() {

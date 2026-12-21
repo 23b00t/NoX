@@ -65,12 +65,20 @@ impl Drop for Share {
 }
 
 type Shares = Arc<Mutex<HashMap<OwnedObjectPath, Option<Share>>>>;
+/// Source types each session asked for (SelectSources `types`)
+type Types = Arc<Mutex<HashMap<OwnedObjectPath, u32>>>;
 
 struct ScreenCast {
     config: Config,
     shares: Shares,
-    /// Source types each session asked for (SelectSources `types`)
-    types: Mutex<HashMap<OwnedObjectPath, u32>>,
+    types: Types,
+}
+
+/// A session is over: its share (dropping it stops the receiver) and its
+/// source types go
+fn end_session(shares: &Shares, types: &Types, path: &OwnedObjectPath) -> Option<Share> {
+    types.lock().unwrap().remove(path);
+    shares.lock().unwrap().remove(path).flatten()
 }
 
 /// App ids are reverse-DNS names; anything else becomes `?`
@@ -177,6 +185,7 @@ impl ScreenCast {
         let session = Session {
             path: session_handle.clone(),
             shares: self.shares.clone(),
+            types: self.types.clone(),
         };
         match server.at(&session_handle, session).await {
             Ok(_) => {
@@ -279,14 +288,14 @@ impl ScreenCast {
 struct Session {
     path: OwnedObjectPath,
     shares: Shares,
+    types: Types,
 }
 
 #[interface(name = "org.freedesktop.impl.portal.Session")]
 impl Session {
     async fn close(&self, #[zbus(object_server)] server: &ObjectServer) {
         // Dropping the share stops the receiver and closes dom0's connection
-        let share = self.shares.lock().unwrap().remove(&self.path);
-        drop(share);
+        drop(end_session(&self.shares, &self.types, &self.path));
         let _ = server.remove::<Session, _>(&self.path).await;
     }
 
@@ -320,10 +329,11 @@ fn main() -> ExitCode {
         return usage();
     };
     let shares: Shares = Arc::new(Mutex::new(HashMap::new()));
+    let types: Types = Arc::new(Mutex::new(HashMap::new()));
     let portal = ScreenCast {
         config: Config { socket, receiver },
         shares: shares.clone(),
-        types: Mutex::new(HashMap::new()),
+        types: types.clone(),
     };
     let conn = zbus::blocking::connection::Builder::session()
         .and_then(|b| b.serve_at(PATH, portal))
@@ -352,13 +362,31 @@ fn main() -> ExitCode {
                 .collect()
         };
         for path in ended {
-            let share = shares.lock().unwrap().remove(&path);
-            drop(share);
+            drop(end_session(&shares, &types, &path));
             let server = conn.object_server();
             if let Ok(iface) = server.interface::<_, Session>(&path) {
                 let _ = zbus::block_on(Session::closed(iface.signal_emitter()));
             }
             let _ = server.remove::<Session, _>(&path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ending_a_session_forgets_its_types() {
+        let shares: Shares = Arc::new(Mutex::new(HashMap::new()));
+        let types: Types = Arc::new(Mutex::new(HashMap::new()));
+        for i in 0..100 {
+            let p = OwnedObjectPath::try_from(format!("/s/{i}")).unwrap();
+            shares.lock().unwrap().insert(p.clone(), None);
+            types.lock().unwrap().insert(p.clone(), MONITOR);
+            assert!(end_session(&shares, &types, &p).is_none());
+        }
+        assert!(shares.lock().unwrap().is_empty());
+        assert!(types.lock().unwrap().is_empty());
     }
 }

@@ -948,11 +948,17 @@ fn disp(from: Option<String>, cmd: Vec<OsString>) -> ExitCode {
     }
     // A fresh disposable needs its volumes made and a boot: wait for its relay
     let marker = format!("/run/nox-relay/{vm}.ready");
+    let mut ready = false;
     for _ in 0..240 {
         if std::path::Path::new(&marker).exists() {
+            ready = true;
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if !ready {
+        eprintln!("nox: {vm} did not become ready within 120 s");
+        return ExitCode::from(1);
     }
     let cmd = if cmd.is_empty() {
         vec![OsString::from("foot")]

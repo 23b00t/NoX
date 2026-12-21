@@ -102,7 +102,7 @@ in
       #!${pkgs.bash}/bin/bash
       set -euo pipefail
 
-      # Toggle: wenn schon läuft, Recording stoppen
+      # Toggle: a running recording is stopped
       if pgrep -x wl-screenrec >/dev/null; then
         ${pkgs.libnotify}/bin/notify-send "Screen recording" "Region recording stopped"
         pkill -INT wl-screenrec
@@ -114,8 +114,8 @@ in
       FILE="$OUTDIR/region-$(date +'%Y-%m-%d_%H-%M-%S').mp4"
 
       ${pkgs.libnotify}/bin/notify-send "Screen recording" "Region recording started → $FILE"
-      # profile=main: not every VA-API driver encodes H.264 High (AMD on
-      # the hp lacks it and wl-screenrec hangs); Main works everywhere.
+      # profile=main: not every VA-API driver encodes H.264 High (some AMD
+      # GPUs lack it and wl-screenrec hangs); Main works everywhere.
       wl-screenrec -g "$(slurp)" -f "$FILE" --low-power=off \
         --ffmpeg-encoder-options profile=main
     '')
@@ -140,7 +140,7 @@ in
       #!${pkgs.bash}/bin/bash
       set -euo pipefail
 
-      # Toggle: wenn schon läuft, Recording stoppen
+      # Toggle: a running recording is stopped
       if pgrep -x wl-screenrec >/dev/null; then
         ${notify} "Screen recording" "Fullscreen recording stopped"
         pkill -INT wl-screenrec

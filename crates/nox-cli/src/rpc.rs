@@ -2,7 +2,7 @@
 //! <vm>`, through nox-relay): usb, usbip, pull, ping, lan, dns, printers, send.
 //! The answers come from the domain: untrusted, callers check every field.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::process::{Command, Stdio};
 
 /// usb/usbip commands: binding or attaching a device takes seconds
@@ -25,7 +25,7 @@ pub fn call(service: &str, vm: &str, input: &[u8], secs: u32) -> Option<Vec<u8>>
     let input = input.to_vec();
     // A writer thread: a long answer must not block on a full stdin pipe
     let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&input);
+        let _ = crate::sys::write_child(&mut stdin, &input);
     });
     let mut out = Vec::new();
     child.stdout.take()?.read_to_end(&mut out).ok()?;

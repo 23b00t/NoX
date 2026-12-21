@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// A domain's life-cycle state, from its systemd unit (microvm@<vm> /
 /// xen-image@<vm>) alone: the unit runs exactly as long as the Xen domain
 /// (the runner starts and destroys it), and reading it needs no sudo,
-/// unlike xl (`xl list -l` also hangs on oxenstored since Xen 4.22)
+/// unlike xl
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum VmState {
@@ -89,7 +89,7 @@ pub enum VmAction {
 pub struct VmActionResult {
     pub vm: String,
     pub ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub message: Option<String>,
 }
 

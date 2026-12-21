@@ -728,11 +728,16 @@ let
           [ "$(xenstore-read "/local/domain/$be/data/backend-ready" 2>/dev/null)" = 1 ]
         }
         ${lib.concatMapStrings (v: ''
-          for _ in $(seq 180); do
-            reachable ${lib.escapeShellArg v.backend} && break
+          ready=0
+          for _ in $(seq 120); do
+            reachable ${lib.escapeShellArg v.backend} && { ready=1; break; }
             sleep 1
           done
-        '') (lib.unique d.vifs)}
+          [ "$ready" = 1 ] || {
+            echo "Backend ${v.backend} not ready after 120 s, not starting ${d.domain}" >&2
+            exit 1
+          }
+        '') (lib.unique (map (v: { inherit (v) backend; }) d.vifs))}
         ${lib.concatMapStrings (v: ''
           # sys-net is ready before its uplink (DHCP); Tor that starts
           # without one marks its guards unreachable and does not recover
@@ -847,7 +852,10 @@ let
       echo "sif $d gid 0"
     done < <(find . -mindepth 1 | sort) >>"$cmds"
     # debugfs echoes every command; show only what went wrong
-    debugfs -w -f "$cmds" "$fs" 2>&1 | grep -vE '^(debugfs( [0-9]|: )|Allocated inode|$)' || true
+    if ! debugfs -w -f "$cmds" "$fs" 2>&1 | { grep -vE '^(debugfs( [0-9]|: )|Allocated inode|$)' || true; }; then
+      echo "xen-image-setup: debugfs could not write to $image" >&2
+      exit 1
+    fi
     echo "Installed $(grep -c -E '^(write|symlink|mkdir) ' "$cmds") entries from $tree into $image (partition $part)"
   '';
 in

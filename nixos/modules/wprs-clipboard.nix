@@ -1,13 +1,14 @@
 # Clipboard isolation for wprs (Qubes model, 2026-10-16): wprsd runs with
 # `--selection-sync false` (our fork, modules/wprs-overlay.nix) and offers
 # wlr-data-control, so wl-copy/wl-paste reach the guest clipboard without a
-# window. `helper`: what dom0's vm-clip (home/vm-management/vm-gui.nix) calls
+# window. `helper`: what dom0's vm-clip (dom0/tools/vm-gui.nix) calls
 # in the guest. Used by the NixOS VMs (vms/modules/wprs.nix) and the image
 # domains (modules/xen-image-domains.nix)
 { pkgs }:
 {
-  # Called by dom0's vm-clip over SSH: `get` prints the text clipboard,
-  # `set` takes it on stdin. wl-copy keeps serving it, detached from SSH
+  # Called by dom0's vm-clip through the guest service `clip` (nox-rpc) or
+  # SSH (image domains): `get` prints the text clipboard, `set` takes it on
+  # stdin. wl-copy keeps serving it, detached from the caller
   helper = pkgs.writeShellScriptBin "vm-clip-helper" ''
     set -eu
     export WAYLAND_DISPLAY=wprs-0

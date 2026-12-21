@@ -25,7 +25,10 @@ const NET_VM: &str = "sys-net";
 const HEADER: [&str; 3] = ["ADDRESS", "NAME", "MODEL"];
 
 /// The printers of an `ok` answer: its rows `address<TAB>name<TAB>model`
-/// after the first line; control characters dropped (the VM is untrusted)
+/// after the first line; control characters dropped (the VM is untrusted).
+/// Rows whose address is not an IP address, or whose name or model is
+/// longer than MAX_TEXT characters, are dropped: the address ends up in
+/// the clipboard
 fn parse_rows(answer: &str) -> Vec<Printer> {
     answer
         .lines()
@@ -39,7 +42,19 @@ fn parse_rows(answer: &str) -> Vec<Printer> {
                 model: f.next().unwrap_or_default(),
             }
         })
+        .filter(|p| {
+            valid_address(&p.address)
+                && p.name.chars().count() <= MAX_TEXT
+                && p.model.chars().count() <= MAX_TEXT
+        })
         .collect()
+}
+
+const MAX_TEXT: usize = 128;
+
+/// A literal IPv4/IPv6 address, nothing else
+fn valid_address(a: &str) -> bool {
+    a.parse::<std::net::IpAddr>().is_ok()
 }
 
 /// `column -t -s $'\t' -N ADDRESS,NAME,MODEL`: columns padded to their
@@ -186,7 +201,7 @@ fn choose(printers: &[Printer]) -> Result<Option<String>, Error> {
         .spawn()
         .map_err(|e| err(ErrorKind::Missing, format!("cannot run rofi: {e}")))?;
     let mut stdin = rofi.stdin.take().expect("piped");
-    let _ = stdin.write_all(menu_lines(printers).as_bytes());
+    let _ = crate::sys::write_child(&mut stdin, menu_lines(printers).as_bytes());
     drop(stdin);
     let o = rofi
         .wait_with_output()
@@ -197,6 +212,9 @@ fn choose(printers: &[Printer]) -> Result<Option<String>, Error> {
 /// vm-clip's store (Mod+Alt+V pastes it into the focused VM) and dom0's
 /// clipboard
 fn publish(ip: &str) -> Result<(), Error> {
+    if !valid_address(ip) {
+        return Err(err(ErrorKind::Failed, "not an IP address: not copied"));
+    }
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|v| !v.is_empty())
         .ok_or_else(|| err(ErrorKind::Failed, "XDG_RUNTIME_DIR is not set"))?;
@@ -222,7 +240,7 @@ fn publish(ip: &str) -> Result<(), Error> {
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| err(ErrorKind::Missing, format!("cannot run wl-copy: {e}")))?;
-    let _ = wl.stdin.take().expect("piped").write_all(ip.as_bytes());
+    let _ = crate::sys::write_child(&mut wl.stdin.take().expect("piped"), ip.as_bytes());
     if !wl.wait().is_ok_and(|s| s.success()) {
         return Err(err(ErrorKind::Failed, "wl-copy failed"));
     }
@@ -289,7 +307,16 @@ mod tests {
         assert!(parse_rows("ok\n").is_empty());
         assert!(parse_rows("ok").is_empty());
         // tabs in the model stay in it
-        assert_eq!(parse_rows("ok\na\tb\tc\td")[0].model, "c?d");
+        assert_eq!(parse_rows("ok\n1.2.3.4\tb\tc\td")[0].model, "c?d");
+    }
+
+    #[test]
+    fn odd_rows_are_dropped() {
+        let long = "x".repeat(MAX_TEXT + 1);
+        let got = parse_rows(&format!(
+            "ok\n1.2.3.4; curl x\tA\tB\n$(id)\tA\tB\nprinter.lan\tA\tB\n\tA\tB\n10.0.0.1\t{long}\tB\n10.0.0.2\tA\t{long}\nfe80::1\tv6\tM\n10.0.0.3\tok\tM\n"
+        ));
+        assert_eq!(got, [p("fe80::1", "v6", "M"), p("10.0.0.3", "ok", "M")]);
     }
 
     #[test]

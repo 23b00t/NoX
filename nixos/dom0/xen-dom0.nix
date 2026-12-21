@@ -17,6 +17,11 @@ let
   dom0TestAccess = vmRegistry.hostProfile.dom0TestAccess or null;
   # Kali image domain (from the user's config), updated by update-all
   hasKali = config.services.xen-image-domains.domains ? kali;
+  # The Whonix domains exist only where the registry has them (the minimal
+  # installation leaves them out)
+  imageNames = map (d: d.name) vmRegistry.imageDomains;
+  hasWhonixGw = builtins.elem "whonix-gateway" imageNames;
+  hasWhonixWs = hasWhonixGw && builtins.elem "whonix-workstation" imageNames;
 
   # Destroys the domain of MicroVM $1 if it is left behind: right away once
   # it is shut down (state `s`, e.g. `--ps--`: the guest is off, but the
@@ -248,7 +253,7 @@ let
     offer_restart() {
       local newest="" running="" answer
       case " ''${started[*]} " in *" $1 "*) return 0 ;; esac
-      read -r newest running < <(timeout 10 nox-rpc --dom0 kernel "$1" </dev/null 2>/dev/null)
+      read -r newest running < <(timeout 10 nox-rpc --dom0 kernel "$1" </dev/null 2>/dev/null) || true
       [ -n "$newest" ] && [ "$newest" != "$running" ] || return 0
       if [ "$yes" = 1 ]; then
         echo "update-all: new kernel in $1, active after its next restart" >&2
@@ -260,34 +265,37 @@ let
       esac
     }
 
-    ensure_running whonix-gateway
-    wait_tor whonix-gateway
-    echo "update-all: updating the Whonix-Gateway" >&2
-    apt_upgrade whonix-gateway
-
-    # The Workstation updates only in its sysmaint session (user/sysmaint
-    # split, `user` has no sudo): boot that once, apt runs there, then
-    # back to the normal session if it was running before (2026-10-15)
-    ws=whonix-workstation
-    ws_was_running=0
-    if systemctl is-active --quiet "xen-image@$ws"; then
-      ws_was_running=1
-      echo "update-all: restarting $ws in its sysmaint session" >&2
-      sudo systemctl stop "xen-image@$ws"
-    else
-      echo "update-all: starting $ws in its sysmaint session" >&2
-    fi
-    sudo install -d -m 0755 /run/xen-image
-    sudo touch "/run/xen-image/$ws.sysmaint"
-    sudo systemctl start "xen-image@$ws"
-    [ "$ws_was_running" = 1 ] || started+=("$ws")
-    wait_tor "$ws"
-    echo "update-all: updating the Whonix-Workstation" >&2
-    apt_upgrade "$ws"
-    if [ "$ws_was_running" = 1 ]; then
-      echo "update-all: back to the normal session of $ws" >&2
-      sudo systemctl restart "xen-image@$ws"
-    fi
+    ${lib.optionalString hasWhonixGw ''
+      ensure_running whonix-gateway
+      wait_tor whonix-gateway
+      echo "update-all: updating the Whonix-Gateway" >&2
+      apt_upgrade whonix-gateway
+      ${lib.optionalString hasWhonixWs ''
+        # The Workstation updates only in its sysmaint session (user/sysmaint
+        # split, `user` has no sudo): boot that once, apt runs there, then
+        # back to the normal session if it was running before (2026-10-15)
+        ws=whonix-workstation
+        ws_was_running=0
+        if systemctl is-active --quiet "xen-image@$ws"; then
+          ws_was_running=1
+          echo "update-all: restarting $ws in its sysmaint session" >&2
+          sudo systemctl stop "xen-image@$ws"
+        else
+          echo "update-all: starting $ws in its sysmaint session" >&2
+        fi
+        sudo install -d -m 0755 /run/xen-image
+        sudo touch "/run/xen-image/$ws.sysmaint"
+        sudo systemctl start "xen-image@$ws"
+        [ "$ws_was_running" = 1 ] || started+=("$ws")
+        wait_tor "$ws"
+        echo "update-all: updating the Whonix-Workstation" >&2
+        apt_upgrade "$ws"
+        if [ "$ws_was_running" = 1 ]; then
+          echo "update-all: back to the normal session of $ws" >&2
+          sudo systemctl restart "xen-image@$ws"
+        fi
+      ''}
+    ''}
 
     ${lib.optionalString hasKali ''
       # Kali (image domain, rolling): apt over sys-net, as root over rpc
@@ -296,7 +304,7 @@ let
       apt_upgrade kali
       offer_restart kali
     ''}
-    offer_restart whonix-gateway
+    ${lib.optionalString hasWhonixGw "offer_restart whonix-gateway"}
     echo "update-all: done" >&2
   '';
   # Boot order (xen-migration.md, spec step 3): group 1 = the driver domains
@@ -310,16 +318,16 @@ let
   # others, and the Workstation waits for the Gateway itself (its pre-start)
   imageDomains = config.services.xen-image-domains.domains;
   usbLinks = import ../vms/usb-links.nix { inherit lib vmRegistry; };
-  sysGroup = {
-    vms = builtins.filter (lib.hasPrefix "sys-") config.microvm.autostart;
-    images = [ ];
-  };
-  sysUnits =
-    map (n: "microvm@${n}.service") sysGroup.vms ++ map (n: "xen-image@${n}.service") sysGroup.images;
+  # Group 1: the sys-* domains this machine starts at boot (and has: an
+  # autostart list may name one the registry leaves out here)
+  sysVms = builtins.filter (
+    n: lib.hasPrefix "sys-" n && config.microvm.vms ? ${n}
+  ) config.microvm.autostart;
+  sysUnits = map (n: "microvm@${n}.service") sysVms;
   sysReady = pkgs.writeShellScript "nox-sys-ready" ''
     for _ in $(${pkgs.coreutils}/bin/seq 240); do
       missing=""
-      for n in ${lib.escapeShellArgs (sysGroup.vms ++ sysGroup.images)}; do
+      for n in ${lib.escapeShellArgs sysVms}; do
         [ -e "/run/nox-relay/$n.ready" ] || missing="$missing $n"
       done
       [ -n "$missing" ] || exit 0
@@ -630,7 +638,7 @@ in
   # `eth1` (Whonix' internal interface), so sys-firewall/sys-net only see Tor traffic.
   # Terminal: foot from the store disk over wprs (`nox exec wg …`). Image setup with
   # `xen-image-setup whonix-gateway` (xen-migration.md).
-  services.xen-image-domains.domains.whonix-gateway = {
+  services.xen-image-domains.domains.whonix-gateway = lib.mkIf hasWhonixGw {
     # Test phase: the converted download; later /var/lib/xen-images
     image = "/home/${config.nox.user}/vm-images/whonix/whonix-gateway.raw";
     rootPartition = 3;
@@ -659,7 +667,7 @@ in
 
   # v3: Whonix-Workstation (LXQt image), only network: the gateway's eth1.
   # Apps over wprs (`nox run ww torbrowser`), audio over dom0's pulse.
-  services.xen-image-domains.domains.whonix-workstation = {
+  services.xen-image-domains.domains.whonix-workstation = lib.mkIf hasWhonixWs {
     image = "/home/${config.nox.user}/vm-images/whonix/whonix-workstation.raw";
     rootPartition = 3;
     memory = 4096;
@@ -740,7 +748,7 @@ in
     # domains, at boot only (services below)
     targets.microvms.wants = lib.mkForce [ ];
 
-    # Boot order barrier (see sysGroup above)
+    # Boot order barrier (see sysVms above)
     targets.nox-sys = {
       description = "Driver domains and Whonix-Gateway up";
       wants = [ "nox-sys-ready.service" ];
@@ -956,7 +964,12 @@ in
                 echo "not at boot: leaving the domains as they are"
                 exit 0
               fi
-              exec ${config.systemd.package}/bin/systemctl start --no-block ${lib.escapeShellArgs autostartUnits}
+              ${
+                if autostartUnits == [ ] then
+                  "exit 0"
+                else
+                  "exec ${config.systemd.package}/bin/systemctl start --no-block ${lib.escapeShellArgs autostartUnits}"
+              }
             '';
           };
         }
@@ -965,13 +978,10 @@ in
           # nothing of group 1 to boot, xen-links attaches the vif once its
           # backend is up
           lib.filterAttrs (
-            n: vm:
-            !builtins.elem n sysGroup.vms && !(vm.config.config.services.net-config.uplink.attachLate or false)
+            n: vm: !builtins.elem n sysVms && !(vm.config.config.services.net-config.uplink.attachLate or false)
           ) config.microvm.vms
         )
-        // lib.mapAttrs' (n: _: lib.nameValuePair "xen-image@${n}" afterSys) (
-          lib.filterAttrs (n: _: !builtins.elem n sysGroup.images) imageDomains
-        )
+        // lib.mapAttrs' (n: _: lib.nameValuePair "xen-image@${n}" afterSys) imageDomains
       )
       # Gaming VMs (role gaming): shutting one down from inside Steam must
       # keep it off. Guest poweroff and reboot both end `xl create -F` with

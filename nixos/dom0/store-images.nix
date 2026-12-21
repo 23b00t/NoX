@@ -162,6 +162,10 @@ let
           2> >(${termFilter} >&2) | head -c 1048577 > "$mdir/manifest" || true
         ssh "$builder-vm" cat "/var/lib/builder/images/$machine.manifest.sig" \
           2> >(${termFilter} >&2) | head -c 65537 > "$mdir/manifest.sig" || true
+        [ -s "$mdir/manifest" ] && [ -s "$mdir/manifest.sig" ] || {
+          echo "nox-image: cannot read the image manifest from $builder-vm (builder not running or no manifest yet)" >&2
+          exit 1
+        }
         if [ "$(stat -c %s "$mdir/manifest")" -gt 1048576 ] || [ "$(stat -c %s "$mdir/manifest.sig")" -gt 65536 ]; then
           echo "nox-image: $builder's image manifest or its signature is too large: rejected" >&2
           exit 1
@@ -274,7 +278,8 @@ let
       pending)
         # A mark per system whose images dom0-update is fetching: it isn't a
         # generation yet (the profile is set only once all images are
-        # here), gc keeps its images all the same
+        # here), gc keeps its images all the same. The mark is an indirect
+        # GC root too, so a nix-store --gc meanwhile keeps the system
         del=0
         [ "''${1:-}" != -d ] || { del=1; shift; }
         [ $# -eq 1 ] || usage
@@ -283,7 +288,7 @@ let
           rm -f "$root/.pending/''${1##*/}"
         else
           mkdir -p "$root/.pending"
-          ln -sfn "$1" "$root/.pending/''${1##*/}"
+          nix-store --realise "$1" --add-root "$root/.pending/''${1##*/}" --indirect >/dev/null
         fi
         ;;
       gc)

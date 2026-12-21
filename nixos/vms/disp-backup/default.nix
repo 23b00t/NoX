@@ -33,7 +33,7 @@ let
         pkgs.gnused
       ]
     }
-    # numbers as dom0's nox backup parses them (the VMs' LC_NUMERIC is German)
+    # numbers as dom0's nox backup parses them (a VM's LC_NUMERIC may use a decimal comma)
     export LC_ALL=C
     name_ok() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; }
     disk_ok() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]; }

@@ -275,7 +275,7 @@ let
         )
       );
       default = null;
-      description = "Outgoing traffic the VM may send through sys-firewall; null: everything. DNS always through sys-firewall's resolver.";
+      description = "Outgoing traffic the VM may send through sys-firewall; null: everything. DNS always through sys-firewall's resolver. sys-firewall binds each vif to its MAC and registry address, so another VM cannot send as this one.";
     };
     disposable = mkOption {
       type = types.nullOr types.bool;
@@ -393,7 +393,20 @@ let
         if config.role == null then
           { }
         else if roles ? ${config.role} then
-          roles.${config.role}.defaults
+          let
+            d = roles.${config.role}.defaults;
+            unknown = lib.subtractLists (
+              defaultable
+              ++ [
+                "home"
+                "store"
+              ]
+            ) (lib.attrNames d);
+          in
+          if unknown == [ ] then
+            d
+          else
+            throw "nox.roles.${config.role}.defaults: unknown field(s) ${lib.concatStringsSep ", " unknown} (the options of nox.vms.<name>)"
         else
           throw "nox.vms.${name}: unknown role `${config.role}` (nox.roles: ${lib.concatStringsSep ", " (lib.attrNames roles)})";
       fromRole = field: lib.mkIf (defaults ? ${field}) (lib.mkDefault defaults.${field});

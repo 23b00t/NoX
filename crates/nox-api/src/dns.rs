@@ -27,6 +27,6 @@ pub struct Dns {
     /// network hands out none)
     pub servers: Vec<String>,
     /// Number of DoH servers (`doh` only)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub doh: Option<u32>,
 }

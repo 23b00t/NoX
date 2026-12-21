@@ -504,22 +504,19 @@ fn gc_inner(keep: u32, dry_run: bool) -> Result<GcReport, Error> {
         return Err(err(ErrorKind::Usage, "--keep: a number >= 1"));
     }
     let gens = generations();
-    let old = old_generations(&gens, keep);
     let running = canon("/run/current-system");
+    let (old, skipped) = split_running(old_generations(&gens, keep), |g| {
+        canon(&gen_link(g)).is_some() && canon(&gen_link(g)) == running
+    });
     let nums = |g: &[u32]| g.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
     out::say(&format!("generations: {}", nums(&gens)));
+    for g in &skipped {
+        out::say(&format!("generation {g} is the running system: kept"));
+    }
     if old.is_empty() {
         out::say(&format!("nothing to delete (keeping {keep})"));
     } else {
         out::say(&format!("deleting: {}", nums(&old)));
-    }
-    for g in &old {
-        if canon(&gen_link(g)).is_some() && canon(&gen_link(g)) == running {
-            return Err(err(
-                ErrorKind::Conflict,
-                format!("generation {g} is the running system: kept"),
-            ));
-        }
     }
     let report = GcReport {
         generations: gens,
@@ -552,7 +549,20 @@ fn gc_inner(keep: u32, dry_run: bool) -> Result<GcReport, Error> {
     Ok(report)
 }
 
+/// `old` without the generations `is_running` says boot the running system
+/// (they cannot be removed): (to delete, kept)
+fn split_running(old: Vec<u32>, is_running: impl Fn(&u32) -> bool) -> (Vec<u32>, Vec<u32>) {
+    old.into_iter().partition(|g| !is_running(g))
+}
+
 pub fn gc(keep: u32, dry_run: bool, yes: bool) -> ExitCode {
+    // Validate before asking
+    if keep < 1 {
+        return out::finish_quiet::<GcReport>(
+            "gc",
+            Outcome::fail(ErrorKind::Usage, "--keep: a number >= 1"),
+        );
+    }
     if !dry_run {
         let q = format!("Delete old generations (keep {keep}) and collect garbage?");
         if let Some(code) = out::gate("gc", yes, &q) {
@@ -584,6 +594,14 @@ mod tests {
         assert_eq!(current_link("ln -sTf /nix/store/x booted\n"), None);
         assert_eq!(current_link("ln -sTf /nix/store/x y current\n"), None);
         assert_eq!(current_link("echo ln -sTf /nix/store/x current\n"), None);
+    }
+
+    #[test]
+    fn gc_keeps_the_running_generation() {
+        let (del, kept) = split_running(vec![1, 2, 3], |g| *g == 2);
+        assert_eq!(del, [1, 3]);
+        assert_eq!(kept, [2]);
+        assert_eq!(split_running(vec![1], |_| false), (vec![1], vec![]));
     }
 
     #[test]

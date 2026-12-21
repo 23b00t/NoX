@@ -135,15 +135,15 @@ pub fn confirm(question: &str) -> bool {
         return false;
     };
     if let Some(mut pipe) = child.stdin.take() {
-        let _ = pipe.write_all(b"No\nYes\n");
+        let _ = crate::sys::write_child(&mut pipe, b"No\nYes\n");
     }
     child
         .wait_with_output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "Yes")
 }
 
-/// Only y, Y or yes (any case) is a yes
-fn is_yes(answer: &str) -> bool {
+/// The one yes rule of every question: y or yes (any case)
+pub fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
@@ -220,7 +220,7 @@ mod tests {
         for y in ["y", "Y", "yes", "YES\n", " y "] {
             assert!(is_yes(y), "{y:?}");
         }
-        for n in ["", "n", "no", "yep", "ja"] {
+        for n in ["", "n", "no", "yep", "j", "ja", "yes please"] {
             assert!(!is_yes(n), "{n:?}");
         }
         assert!(gate("t", true, "q").is_none());

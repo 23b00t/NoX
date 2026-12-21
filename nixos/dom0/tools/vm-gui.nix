@@ -305,6 +305,22 @@ let
     umask 077
     mkdir -p "$store"
 
+    # A clipboard as text, at most 16 MiB: a VM could stream without end
+    # into dom0's runtime dir (tmpfs)
+    cap=16777216
+    get_capped() {
+      local rc=0
+      (
+        set -o pipefail
+        "$@" 2>/dev/null | head -c $((cap + 1)) >"$store/new"
+      ) || rc=$?
+      if [ "$(wc -c <"$store/new")" -gt "$cap" ]; then
+        rm -f "$store/new"
+        fail "$src: clipboard larger than 16 MiB, not copied"
+      fi
+      return "$rc"
+    }
+
     case "''${1:-}" in
       copy)
         src="$(focused_domain)"
@@ -318,10 +334,10 @@ let
             ;;
         esac
         if [ "$src" = dom0 ]; then
-          ${pkgs.wl-clipboard}/bin/wl-paste --no-newline --type text >"$store/new" 2>/dev/null \
+          get_capped ${pkgs.wl-clipboard}/bin/wl-paste --no-newline --type text \
             || { rm -f "$store/new"; fail "dom0: no text in the clipboard"; }
         else
-          clip_get "$src" >"$store/new" 2>/dev/null \
+          get_capped clip_get "$src" \
             || { rm -f "$store/new"; fail "$src: no text in the clipboard"; }
         fi
         mv "$store/new" "$store/data"

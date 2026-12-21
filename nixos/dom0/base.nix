@@ -180,7 +180,6 @@ in
     # nox.dev (debugging aids; the desktop reads nox.dev.timing). Also
     # imported by xen-dom0.nix, the module system loads it once
     ../development
-    # ../modules/steam-vm-image.nix
     # inputs.flatpaks.nixosModules.default
     ../modules/dbus-proxy.nix
     # dom0 tools (nox run|start|…, nox backup, …), out of home-manager

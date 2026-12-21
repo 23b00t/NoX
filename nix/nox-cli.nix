@@ -3,7 +3,7 @@
   rustPlatform,
   installShellFiles,
 }:
-import ./crate.nix { inherit lib rustPlatform; } {
+(import ./crate.nix { inherit lib rustPlatform; } {
   pname = "nox-cli";
   crates = [
     "nox-cli"
@@ -20,4 +20,11 @@ import ./crate.nix { inherit lib rustPlatform; } {
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;
   };
-}
+}).overrideAttrs
+  (old: {
+    # crate.nix tests only the package itself; nox-api holds the JSON contract
+    cargoTestFlags = old.cargoTestFlags ++ [
+      "-p"
+      "nox-api"
+    ];
+  })

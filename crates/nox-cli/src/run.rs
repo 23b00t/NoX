@@ -93,38 +93,49 @@ fn action(cli: bool, d: &Domain, prog: &OsString, args: &[OsString]) -> Action {
             "nox run: the builder runs no wprs, use nox exec builder <cmd> (SSH)".into(),
         );
     }
-    let mut argv = vec![os("-t"), os("builder"), os("--"), prog.clone()];
-    argv.extend(args.iter().cloned());
-    Action::Exec("ssh", argv)
+    // ssh joins its arguments for the remote shell: quote them as one command
+    let mut cmd = sys::shell_quote(&prog.to_string_lossy());
+    for a in args {
+        cmd.push(' ');
+        cmd.push_str(&sys::shell_quote(&a.to_string_lossy()));
+    }
+    Action::Exec("ssh", vec![os("-t"), os("builder"), os("--"), cmd.into()])
 }
 
 /// Starts the VM's unit, or waits for its queued start (at boot the
 /// autostart VMs wait for nox-sys.target: starting again would ask polkit
-/// once per VM)
+/// once per VM). A job that was a stop (or a failed start) leaves the unit
+/// inactive: then it is started, and the VM must be active in the end
 fn ensure_running(d: &Domain) -> Result<(), ExitCode> {
     let service = d.service();
+    for _ in 0..2 {
+        if sys::is_active(&service) {
+            return Ok(());
+        }
+        if sys::has_job(&service) {
+            sys::notify(
+                &format!("Waiting for VM: {}", d.name),
+                "It is still starting...",
+            );
+            for _ in 0..300 {
+                if !sys::has_job(&service) {
+                    break;
+                }
+                sleep(Duration::from_secs(1));
+            }
+        } else {
+            sys::notify(&format!("Starting VM: {}", d.name), "Please wait...");
+            let rc = sys::run("systemctl", ["start", service.as_str()]);
+            if rc != 0 {
+                return Err(ExitCode::from(rc.clamp(1, 255) as u8));
+            }
+        }
+    }
     if sys::is_active(&service) {
         return Ok(());
     }
-    if sys::has_job(&service) {
-        sys::notify(
-            &format!("Waiting for VM: {}", d.name),
-            "It is still starting...",
-        );
-        for _ in 0..300 {
-            if !sys::has_job(&service) {
-                break;
-            }
-            sleep(Duration::from_secs(1));
-        }
-    } else {
-        sys::notify(&format!("Starting VM: {}", d.name), "Please wait...");
-        let rc = sys::run("systemctl", ["start", service.as_str()]);
-        if rc != 0 {
-            return Err(ExitCode::from(rc.clamp(1, 255) as u8));
-        }
-    }
-    Ok(())
+    eprintln!("nox run: {} is not running and did not start", d.name);
+    Err(ExitCode::from(1))
 }
 
 /// `nox run <vm> <cmd…>` (cli = false), `nox exec <vm> <cmd…>` (cli = true)
@@ -214,6 +225,10 @@ mod tests {
         assert_eq!(
             act(true, &["builder", "uptime"]),
             Action::Exec("ssh", os(&["-t", "builder", "--", "uptime"]))
+        );
+        assert_eq!(
+            act(true, &["builder", "sh", "-c", "echo a b"]),
+            Action::Exec("ssh", os(&["-t", "builder", "--", "sh -c 'echo a b'"]))
         );
         assert!(
             matches!(act(false, &["builder", "uptime"]), Action::Fail(m) if m.contains("use nox exec builder"))

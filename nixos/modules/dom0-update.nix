@@ -249,14 +249,19 @@ let
     # multi-user.target) holds the Nix DB until then, and a nix command that
     # comes earlier warns "SQLite database … is busy"; time-sync.target:
     # the clock is synced, no step back during a build
+    up=0
     for _ in $(seq 120); do
-      ssh -o ConnectTimeout=5 ${builderIp} 'systemctl is-active --quiet multi-user.target && systemctl is-active --quiet time-sync.target' >/dev/null 2>&1 && break
+      ssh -o ConnectTimeout=5 ${builderIp} 'systemctl is-active --quiet multi-user.target && systemctl is-active --quiet time-sync.target' >/dev/null 2>&1 && { up=1; break; }
       if systemctl is-failed --quiet microvm@builder; then
         echo "dom0-update: the builder VM failed to start (journalctl -u microvm@builder)" >&2
         exit 1
       fi
       sleep 2
     done
+    [ "$up" = 1 ] || {
+      echo "dom0-update: the builder VM does not come up (multi-user.target, time-sync.target)" >&2
+      exit 1
+    }
 
     ${lib.optionalString localSource (
       assert lib.assertMsg (
@@ -269,11 +274,16 @@ let
           echo "dom0-update: starting ${configVm.name} (the config)" >&2
           sudo systemctl start microvm@${configVm.name}
         fi
+        up=0
         for _ in $(seq 120); do
           [ -S /run/nox-relay/${configVm.name}-rpc-in.sock ] &&
-            printf 'list\n' | timeout 10 nox-rpc --dom0 pull ${configVm.name} >/dev/null 2>&1 && break
+            printf 'list\n' | timeout 10 nox-rpc --dom0 pull ${configVm.name} >/dev/null 2>&1 && { up=1; break; }
           sleep 1
         done
+        [ "$up" = 1 ] || {
+          echo "dom0-update: ${configVm.name} does not answer" >&2
+          exit 1
+        }
         config_bundle() {
           local hdr
           exec 4< <(printf 'get config.bundle\n' | nox-rpc --dom0 pull ${configVm.name})
@@ -310,10 +320,12 @@ let
       # The VM may still be booting: wait until its rpc side answers (a
       # side-effect-free `send list` of a missing path answers "error: …
       # not found"; while booting the relay drops the call without one)
+      up=0
       for _ in $(seq 120); do
-        [ -n "$(printf 'list\n%s\0' .nox-ready | nox-rpc --dom0 send "$iso_vm" 2>/dev/null)" ] && break
+        [ -n "$(printf 'list\n%s\0' .nox-ready | nox-rpc --dom0 send "$iso_vm" 2>/dev/null)" ] && { up=1; break; }
         sleep 1
       done
+      [ "$up" = 1 ] || { echo "dom0-update: $iso_vm does not answer" >&2; exit 1; }
       echo "dom0-update: copying the ISO to $iso_vm" >&2
       answer="$(ssh ${builderIp} "nox-pack $out/iso/*.iso" 2> >(${termFilter} >&2) |
         nox-rpc --broker copy "$iso_vm" as=builder)" || true
@@ -368,6 +380,13 @@ let
       ${config.nix.package}/bin/nix copy --from ssh-ng://${builderIp} "$out" \
         2> >(${termFilter} >&2)
       timing copy
+      # Until the profile is set, $out is no generation: the mark keeps
+      # nix-store --gc and nox-image gc (nox gc) from deleting it and the
+      # images fetched meanwhile. Set with the running system's nox-image,
+      # whose gc reads it ($out's may be older)
+      mark=/run/current-system/sw/bin/nox-image
+      sudo "$mark" pending "$out"
+      pending=$out
 
       # What only the builder vouches for (no Hydra signature): own builds,
       # Cachix paths, the store images. Summary and the largest here, the
@@ -390,13 +409,6 @@ let
       # manifest and their sha256. dom0's nix-daemon never sees them
       ni="$out/sw/bin/nox-image"
       n="$("$ni" missing "$out" | wc -l)"
-      # Until the profile is set, $out is no generation: the mark keeps
-      # nox-image gc (nox gc) from deleting what is fetched meanwhile. Set
-      # with the running system's nox-image, whose gc reads it ($ni may be
-      # older)
-      mark=/run/current-system/sw/bin/nox-image
-      sudo "$mark" pending "$out"
-      pending=$out
       "$ni" fetch "$out" builder "$machine"
       timing "images of the builder"
 

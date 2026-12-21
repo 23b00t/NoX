@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pack/unpack round trip for the archive formats yazi handles in the VMs
-# (compress plugin packs, 7zz extracts). Run in a VM: ssh <vm> bash -s < tests/archive-roundtrip.sh
+# (compress plugin packs, 7zz extracts). Run in a VM: nox exec <vm> bash -s < tests/archive-roundtrip.sh
 set -u
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -15,7 +15,7 @@ result() {
   if diff -r src x/src >/dev/null 2>&1; then
     printf '%-8s ok\n' "$1"
   else
-    printf '%-8s FEHLER\n' "$1"
+    printf '%-8s FAILED\n' "$1"
     fail=1
   fi
   rm -rf x
@@ -47,8 +47,8 @@ done
 
 # RAR: extracting needs the unfree RAR codec in 7zz, packing a proprietary rar
 if 7zz i | grep -qi 'rar'; then
-  echo "rar      entpacken möglich (7zz mit RAR-Codec), packen nicht (kein rar)"
+  echo "rar      extracting works (7zz with the RAR codec), packing does not (no rar)"
 else
-  echo "rar      nicht unterstützt (7zz ohne RAR-Codec)"
+  echo "rar      not supported (7zz without the RAR codec)"
 fi
 exit "$fail"

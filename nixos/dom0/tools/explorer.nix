@@ -5,7 +5,6 @@ let
     builtins.concatStringsSep " " (map (vm: "\"${vm.name}\"") (vmRegistry.vmHasFeature feature));
 in
 pkgs.writeShellScriptBin "explorer" ''
-  #!/usr/bin/env bash
   set -euo pipefail
 
   # VMs by file manager ("explorer-<manager>" features)

@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(v["fresh"], false);
         assert_eq!(
             v["results"][0],
-            serde_json::json!({"vm": "chat", "ok": true})
+            serde_json::json!({"vm": "chat", "ok": true, "message": null})
         );
         assert_eq!(v["results"][1]["ok"], false);
         assert!(v["results"][1]["message"].is_string());

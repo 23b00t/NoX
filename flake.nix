@@ -146,14 +146,23 @@
           vchanLibs = pkgs.callPackage ./nix/vchan-libs.nix { };
         in
         {
+          # Builds and tests the whole workspace (`cargo test --workspace`):
+          # nox-screencast needs pipewire and GStreamer
           default = pkgs.mkShell {
             packages = with pkgs; [
               cargo
               rustc
               clippy
               rustfmt
+              pkg-config
+              rustPlatform.bindgenHook
             ];
-            buildInputs = [ vchanLibs ];
+            buildInputs = [
+              vchanLibs
+              pkgs.pipewire
+              pkgs.gst_all_1.gstreamer
+              pkgs.gst_all_1.gst-plugins-base
+            ];
           };
           # Only the libraries, Rust from rustup (it follows a repo's
           # rust-toolchain.toml and has nightly): for direnv in a dev VM,

@@ -10,8 +10,8 @@ let
   domains = vmRegistry.vms ++ vmRegistry.imageDomains;
   onHost = vm: builtins.any (d: d.name == vm) domains;
 
-  # Helper für Desktop-Entries: VM-Name aus registry.nix, Anzeige "App (vm)";
-  # Einträge für VMs, die auf dieser Maschine nicht laufen, entfallen
+  # Desktop entry of a VM app, shown as "App (vm)"; none for VMs this
+  # machine does not run
   mkVmEntry =
     {
       name,

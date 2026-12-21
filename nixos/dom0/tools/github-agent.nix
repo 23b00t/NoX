@@ -34,7 +34,6 @@ let
   '';
 in
 pkgs.writeShellScriptBin "github-agent" ''
-  #!/usr/bin/env bash
   set -eu
 
   KEY_PATH="$HOME/.ssh/id_ed25519"
