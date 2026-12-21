@@ -1,6 +1,7 @@
 //! nox-rpcd (dom0): one listening socket per source domain (relayed from that
 //! domain's `rpc` service), policy check, then a byte pipe to the target's
-//! `rpc-in` socket.
+//! `rpc-in` socket; a target that is not running is started first
+//! (`start-command`).
 //!
 //! dom0's own calls come in on `dom0-socket` with the header
 //! `<service> <target> [as=<guest>] [max=<bytes>]`: `as` names the guest dom0
@@ -27,6 +28,10 @@ use std::time::Duration;
 /// Calls one source may have open at once (each takes two threads): a guest
 /// must not use up the broker's threads (TasksMax in rpc.nix) for the others
 const MAX_PER_SOURCE: usize = 8;
+
+/// How long a target started for a call has to accept it (a VM boots in
+/// about 10 s)
+const START_WAIT: Duration = Duration::from_secs(120);
 
 /// A taken call slot of a source; given back on drop
 struct Slot(Arc<AtomicUsize>);
@@ -256,7 +261,7 @@ fn handle(
     let socket = cfg
         .target_socket(target)
         .expect("decide() checked the target");
-    let mut remote = match UnixStream::connect(socket) {
+    let mut remote = match connect_target(cfg, target, socket) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{target}: {}: {e}", socket.display());
@@ -294,6 +299,39 @@ fn handle(
         Err(e) => eprintln!("{service}: {source} -> {target}: stopped: {e}"),
     }
     Ok(())
+}
+
+/// The target's `rpc-in` socket. A target that is not running (no socket, or
+/// one nobody listens on) is started with `start-command` once the policy
+/// allowed the call, then gets START_WAIT to accept
+fn connect_target(cfg: &Config, target: &str, socket: &Path) -> io::Result<UnixStream> {
+    let first = match UnixStream::connect(socket) {
+        Ok(s) => return Ok(s),
+        Err(e) => e,
+    };
+    let Some(cmd) = &cfg.start_command else {
+        return Err(first);
+    };
+    if !matches!(
+        first.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    ) {
+        return Err(first);
+    }
+    eprintln!("{target}: not running, starting it");
+    let status = Command::new(cmd).arg(target).status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("{}: {status}", cmd.display())));
+    }
+    let mut last = first;
+    for _ in 0..START_WAIT.as_millis() / 500 {
+        thread::sleep(Duration::from_millis(500));
+        match UnixStream::connect(socket) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// `ask`/`warn`: the configured command decides (exit 0 = allow). Args:

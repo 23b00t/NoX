@@ -355,6 +355,11 @@ let
     ) cfg.host.policy
     + ''
       ask-command ${if cfg.host.askCommand != null then cfg.host.askCommand else ask}
+    ''
+    + lib.optionalString (cfg.host.startCommand != null) ''
+      start-command ${cfg.host.startCommand}
+    ''
+    + ''
       dom0-socket /run/nox-rpcd/dom0.sock
       copy-limit ${toString cfg.host.copyLimit}
     ''
@@ -470,6 +475,17 @@ in
           Program for `ask`/`warn` instead of the notification. Args: service
           source target ask|warn, for a copy also entries bytes names…; runs
           as `host.user`; exit 0 = allow.
+        '';
+      };
+      startCommand = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = ''
+          Program that starts a target that is not running, once the policy
+          allowed the call. Arg: the target; runs as `host.user` in
+          nox-rpcd's sandbox; exit 0 = started, then nox-rpcd waits up to
+          120 s for its socket. null: such a call fails ("target
+          unreachable").
         '';
       };
       copyLimit = lib.mkOption {

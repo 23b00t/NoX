@@ -150,7 +150,9 @@ runs `nox-rpc <service> <target>`; `nox-rpcd` in dom0 knows the caller from
 the socket the call arrives on (one per guest, never from the guest's
 words), checks the policy (first match wins, no match = deny, `ask` = a
 notification with buttons) and pipes the bytes to the target, where systemd
-starts the service's handler as the guest user. dom0 calls guests itself
+starts the service's handler as the guest user. A target that is not
+running is started first when `host.startCommand` is set (NoX's dom0: the
+VM's unit, also for `allow` rules). dom0 calls guests itself
 with `nox-rpc --dom0 <service> <guest>` (source `dom0`, reserved).
 
 Built-in services: `copy` (`vm-copy <target> <files>`, lands in

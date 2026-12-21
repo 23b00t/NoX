@@ -116,6 +116,15 @@ let
     fi
   '';
 
+  # nox-rpcd starts a copy's target that is not running once the policy
+  # allowed the copy (also for `allow`, like qrexec). The guests are microvms;
+  # polkit lets the dom0 user start the registry's VMs
+  copyStart = pkgs.writeShellScript "nox-rpc-start" ''
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" \
+      ${pkgs.libnotify}/bin/notify-send -a nox "Starting VM: $1" "Please wait..." || true
+    exec ${config.systemd.package}/bin/systemctl start "microvm@$1.service"
+  '';
+
   # Full system update (nox update --all): dom0 from the builder (--bump: new
   # flake inputs first), then the Debian systems inside the Whonix images,
   # which dom0-update does not touch (it only renews their store disk).
@@ -585,6 +594,7 @@ in
   # vms/modules/vchan-relay.nix
   services.nox-rpc.host = {
     askCommand = copyAsk;
+    startCommand = copyStart;
     enable = true;
     inherit (config.nox) user;
     # Every Xen guest that runs the rpc guest side (vms/modules/vchan-relay.nix)

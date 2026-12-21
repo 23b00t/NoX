@@ -6,6 +6,9 @@
 //! policy <service> <source|*> <target|*> allow|ask|warn|deny
 //! ask-command <path>           # run for `ask`/`warn`: args service source
 //!                              # target ask|warn [details…], exit 0 = allow
+//! start-command <path>         # run when a target is not running: arg
+//!                              # target, exit 0 = started (the broker
+//!                              # then waits for its socket)
 //! dom0-socket <path>           # dom0's own calls through the broker
 //! copy-limit <bytes>           # most bytes one `copy` may carry
 //! ```
@@ -46,6 +49,7 @@ pub struct Config {
     pub targets: Vec<(String, PathBuf)>,
     pub policy: Vec<Policy>,
     pub ask_command: Option<PathBuf>,
+    pub start_command: Option<PathBuf>,
     pub dom0_socket: Option<PathBuf>,
     pub copy_limit: u64,
 }
@@ -57,6 +61,7 @@ impl Default for Config {
             targets: Vec::new(),
             policy: Vec::new(),
             ask_command: None,
+            start_command: None,
             dom0_socket: None,
             copy_limit: COPY_LIMIT,
         }
@@ -164,15 +169,16 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 });
             }
             ["ask-command", path] if path.starts_with('/') => cfg.ask_command = Some(path.into()),
+            ["start-command", path] if path.starts_with('/') => {
+                cfg.start_command = Some(path.into())
+            }
             ["dom0-socket", path] if path.starts_with('/') => cfg.dom0_socket = Some(path.into()),
             ["copy-limit", bytes] => {
                 cfg.copy_limit = bytes.parse().map_err(|_| err("copy-limit: bytes"))?
             }
-            _ => {
-                return Err(err(
-                    "expected source|target|policy|ask-command|dom0-socket|copy-limit",
-                ))
-            }
+            _ => return Err(err(
+                "expected source|target|policy|ask-command|start-command|dom0-socket|copy-limit",
+            )),
         }
     }
     Ok(cfg)
@@ -192,6 +198,7 @@ mod tests {
         policy copy coding chat allow
         policy copy * * ask
         ask-command /bin/ask
+        start-command /bin/start
     ";
 
     #[test]
@@ -206,6 +213,10 @@ mod tests {
         assert_eq!(
             c.ask_command.as_deref(),
             Some(std::path::Path::new("/bin/ask"))
+        );
+        assert_eq!(
+            c.start_command.as_deref(),
+            Some(std::path::Path::new("/bin/start"))
         );
     }
 
@@ -263,6 +274,7 @@ mod tests {
         assert!(parse("policy copy * * maybe").is_err());
         assert!(parse("policy copy ../x * allow").is_err());
         assert!(parse("ask-command relative").is_err());
+        assert!(parse("start-command relative").is_err());
         assert!(parse("frobnicate").is_err());
     }
 }
