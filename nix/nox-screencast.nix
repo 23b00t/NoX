@@ -2,6 +2,7 @@
   lib,
   rustPlatform,
   pkg-config,
+  llvmPackages_21,
   pipewire,
   gst_all_1,
 }:
@@ -11,7 +12,8 @@ import ./crate.nix { inherit lib rustPlatform; } {
   # nox-screencast-receive: PipeWire stream (bindgen) + GStreamer decoding
   nativeBuildInputs = [
     pkg-config
-    rustPlatform.bindgenHook
+    # bindgen 0.69 (pipewire 0.8) emits empty structs with libclang >= 22
+    (rustPlatform.bindgenHook.override { inherit (llvmPackages_21) clang; })
   ];
   buildInputs = [
     pipewire
