@@ -512,9 +512,7 @@ let
           sleep 2
         done
         [ "$up" = 1 ] || { echo "dom0-update: $b does not answer over SSH" >&2; return 1; }
-        ${config.nix.package}/bin/nix copy --derivation --to "ssh-ng://$b-vm" \
-          "''${pairs[@]#*=}" 2> >(${termFilter} >&2)
-        # Of those only what this group's derivations build on (outputs in
+        # Of the signed paths only what this group's derivations build on (outputs in
         # their closure that dom0 has: wprs, nox-rpc, nox-relay …), not the
         # whole dom0 closure (builder-trust.md 13.2)
         comm -12 "$signed" <(${config.nix.package}/bin/nix-store -q --requisites --include-outputs \
@@ -522,6 +520,10 @@ let
           xargs -r ${config.nix.package}/bin/nix copy --to "ssh-ng://$b-vm" \
           2> >(${termFilter} >&2) ||
           echo "dom0-update: could not hand the builder's own builds to $b, it builds them itself" >&2
+        # Last: nothing roots the derivations in the builder yet, a min-free GC
+        # during the copy above would delete them
+        ${config.nix.package}/bin/nix copy --derivation --to "ssh-ng://$b-vm" \
+          "''${pairs[@]#*=}" 2> >(${termFilter} >&2)
         { ssh "$b-vm" builder-images "''${nixjobs[@]}" "$machine" "''${pairs[@]}" 2>&1 >&3 3>&- |
           tee -a "$logs/update-$b.log" 3>&- |
           ${builderFilter} >&2 3>&-; } 3>&1 | tail -n 1 >/dev/null
