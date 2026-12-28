@@ -521,9 +521,16 @@ let
           2> >(${termFilter} >&2) ||
           echo "dom0-update: could not hand the builder's own builds to $b, it builds them itself" >&2
         # Last: nothing roots the derivations in the builder yet, a min-free GC
-        # during the copy above would delete them
-        ${config.nix.package}/bin/nix copy --derivation --to "ssh-ng://$b-vm" \
-          "''${pairs[@]#*=}" 2> >(${termFilter} >&2)
+        # during the copy above would delete them. Twice: a GC during this copy
+        # deletes ones it skipped as present and it fails; then there is room
+        copy_drvs() {
+          ${config.nix.package}/bin/nix copy --derivation --to "ssh-ng://$b-vm" \
+            "''${pairs[@]#*=}" 2> >(${termFilter} >&2)
+        }
+        copy_drvs || {
+          echo "dom0-update: copying the derivations to $b failed, trying once more" >&2
+          copy_drvs
+        }
         { ssh "$b-vm" builder-images "''${nixjobs[@]}" "$machine" "''${pairs[@]}" 2>&1 >&3 3>&- |
           tee -a "$logs/update-$b.log" 3>&- |
           ${builderFilter} >&2 3>&-; } 3>&1 | tail -n 1 >/dev/null
