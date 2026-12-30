@@ -21,9 +21,12 @@ let
   # Dumps the DB entries of all valid paths in the writable overlay. Not only
   # the closure of GC roots: paths of an aborted build are unrooted, would
   # turn invalid after a reboot and get downloaded/built again although their
-  # files stay in the overlay.
+  # files stay in the overlay. Runs only when nix-db-restore finished in this
+  # boot (nix-db-backup requires it): stopped earlier, the DB is still nearly
+  # empty and would replace the good dump.
   nixDumpOverlayDb = pkgs.writeShellScript "nix-db-dump.sh" ''
     set +e
+    set -o pipefail
     PATH=${
       lib.makeBinPath [
         nix
@@ -31,6 +34,7 @@ let
         pkgs.findutils
         pkgs.gnugrep
         pkgs.gnused
+        pkgs.gawk
       ]
     }
     # Runs at shutdown, when nix-daemon may already be gone: use the DB directly
@@ -39,8 +43,13 @@ let
     db="/persist/overlay.db"
     tmp_paths="$(mktemp)"
     tmp_invalid="$(mktemp)"
-    tmp_db="$(mktemp -p /persist)"
+    # A fixed name: a dump cut off by a hard stop doesn't stay behind
+    tmp_db="$db.new"
     trap 'rm -f "$tmp_paths" "$tmp_invalid" "$tmp_db"' EXIT
+    # Entries of a dump: path, hash, size, deriver, number of references, references
+    entries() {
+      [ ! -e "$1" ] || awk 'n > 0 { n--; next } { c++; for (i = 0; i < 4; i++) getline; n = $0 } END { print c + 0 }' "$1"
+    }
 
     # `nix build` out-links register their GC roots in the volatile /nix/var:
     # remember them (name, target), nix-db-restore recreates them
@@ -55,16 +64,19 @@ let
       | sed 's|^|/nix/store/|' > "$tmp_paths"
 
     xargs -r nix-store --check-validity --print-invalid < "$tmp_paths" > "$tmp_invalid"
-    grep -vxFf "$tmp_invalid" "$tmp_paths" | xargs -r nix-store --dump-db > "$tmp_db"
 
     # Only replace the old dump with a complete new one
-    if [ -s "$tmp_db" ]; then
+    if grep -vxFf "$tmp_invalid" "$tmp_paths" | xargs -r nix-store --dump-db > "$tmp_db" && [ -s "$tmp_db" ]; then
+      echo "$(entries "$tmp_db") store paths (last time: $(entries "$db"))"
       mv "$tmp_db" "$db"
+    else
+      echo "dump failed or empty, keeping the last one" >&2
     fi
   '';
 
   nixLoadOverlayDb = pkgs.writeShellScript "nix-db-restore.sh" ''
     set +e
+    set -o pipefail
     # --load-db is refused through nix-daemon: use the DB directly
     export NIX_REMOTE=local
 
@@ -130,7 +142,11 @@ let
               for (i = start[k]; i < start[k] + 5 + nrefs[k]; i++) print line[i]
         }' <(${nix}/bin/nix --extra-experimental-features nix-command path-info --all) \
         <(${pkgs.coreutils}/bin/ls /nix/store) /persist/overlay.db \
-        | ${nix}/bin/nix-store --load-db
+        | ${nix}/bin/nix-store --load-db || {
+        # The dump of this shutdown replaces it: keep it for a look
+        echo "could not load /persist/overlay.db, keeping it as overlay.db.bad" >&2
+        mv /persist/overlay.db /persist/overlay.db.bad
+      }
     fi
 
     mkdir -p /nix/var/nix/gcroots/auto
@@ -259,7 +275,14 @@ in
           description = "Backup overlay-related Nix DB entries on shutdown";
           wantedBy = [ "multi-user.target" ];
           before = [ "shutdown.target" ];
-          after = [ "local-fs.target" ];
+          # Only a restored DB may replace the dump: without this a VM stopped
+          # during the restore overwrote it with a nearly empty one. ExecStop
+          # runs only once this unit was active
+          requires = [ "nix-db-restore.service" ];
+          after = [
+            "local-fs.target"
+            "nix-db-restore.service"
+          ];
 
           unitConfig.RequiresMountsFor = [
             "/nix"
@@ -299,6 +322,8 @@ in
 
           serviceConfig = {
             Type = "oneshot";
+            # Once per boot, not again with every start of nix-daemon
+            RemainAfterExit = true;
             ExecStart = "${nixLoadOverlayDb}";
             User = "root";
             TimeoutSec = "5min";

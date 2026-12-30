@@ -69,7 +69,7 @@ let
     for r in "${stateDir}/images/roots-$machine".*; do
       [ ! -d "$r" ] || [ "$r" = "$old" ] || rm -rf "$r"
     done
-    mkdir -p ${stateDir}/images ${stateDir}/image-sha
+    mkdir -p ${stateDir}/images
     roots="$(mktemp -d "${stateDir}/images/roots-$machine.XXXXXX")"
     manifest="${stateDir}/images/$machine.manifest"
     : > "$manifest.new"
@@ -84,9 +84,8 @@ let
       } 3>&1 )"
       el="$($nix/nix log "$drv" 2>/dev/null | grep -o '[0-9:.]*elapsed' | tail -n 1 || true)"
       timing "build $dir (mkfs ''${el:-cached}, $(du -m --apparent-size "$out" | cut -f1) MB)"
-      c="${stateDir}/image-sha/''${out##*/}"
-      [ -s "$c" ] || sha256sum "$out" | cut -d' ' -f1 > "$c"
-      echo "$dir $out $(cat "$c") $(stat -L -c %s "$out")" >> "$manifest.new"
+      # On every run: a rebuilt image has the same store path but other bytes
+      echo "$dir $out $(sha256sum "$out" | cut -d" " -f1) $(stat -L -c %s "$out")" >> "$manifest.new"
     done
     mv -f "$manifest.new" "$manifest"
     echo "$roots" > "$cur.new"
@@ -100,9 +99,6 @@ let
     mapfile -t dead < <($nix/nix-store --gc --print-dead 2>/dev/null |
       grep -E -- '-microvm-store-disk\.(erofs|squashfs)$' || true)
     [ "''${#dead[@]}" -eq 0 ] || $nix/nix-store --delete "''${dead[@]}" >/dev/null 2>&1 || true
-    for c in ${stateDir}/image-sha/*; do
-      [ ! -e "$c" ] || [ -e "/nix/store/''${c##*/}" ] || rm -f "$c"
-    done
     # Hand the freed blocks (old images, the min-free GC, build dirs) back
     # to dom0's sparse image file now: dom0-update stops this builder right
     # after the run, before the boot's fstrim timer (5 min) fires

@@ -368,9 +368,10 @@ let
 
     # The store images leave as files, not through Nix (dom0/store-images.nix):
     # a manifest "<dir> <store path> <sha256> <size>" per image, signed with the
-    # image key (ssh-keygen -Y, namespace nox-image). The sha256 of an image
-    # is computed once (image-sha/<name>)
-    mkdir -p ${stateDir}/images ${stateDir}/image-sha
+    # image key (ssh-keygen -Y, namespace nox-image). The sha256 is computed
+    # on every run: a rebuilt image has the same store path but other bytes
+    # (mkfs.erofs is not reproducible)
+    mkdir -p ${stateDir}/images
     manifest="${stateDir}/images/$machine.manifest"
     : > "$manifest.new"
     for l in "$bundle"/images/*/*; do
@@ -378,9 +379,7 @@ let
       p="$(readlink -f "$l")"
       d="''${l%/*}"
       d="''${d##*/}"
-      c="${stateDir}/image-sha/''${p##*/}"
-      [ -s "$c" ] || sha256sum "$p" | cut -d' ' -f1 > "$c"
-      echo "$d $p $(cat "$c") $(stat -L -c %s "$p")" >> "$manifest.new"
+      echo "$d $p $(sha256sum "$p" | cut -d" " -f1) $(stat -L -c %s "$p")" >> "$manifest.new"
     done
     mv -f "$manifest.new" "$manifest"
     rm -f "$manifest.sig"
@@ -397,9 +396,6 @@ let
       ${config.nix.package}/bin/nix-store --delete "''${dead[@]}" >/dev/null 2>&1 ||
         echo "builder-build: could not delete all old store images, the min-free GC takes them" >&2
     fi
-    for c in ${stateDir}/image-sha/*; do
-      [ ! -e "$c" ] || [ -e "/nix/store/''${c##*/}" ] || rm -f "$c"
-    done
     timing "delete (''${#dead[@]} old store images)"
     t0=$t_start
     timing total
