@@ -19,16 +19,24 @@
 let
   cfg = config.nox.gaming;
 
+  # DualShock 4, DualSense (and Xbox) controllers announce themselves as
+  # "Wireless Controller"
+  padFunctions = ''
+    pads() { bluetoothctl devices | awk 'index($0, "Wireless Controller") { print $2 }'; }
+    is() { bluetoothctl info "$1" | grep "$2" >/dev/null; }
+    connected() { is "$1" 'Connected: yes' && is "$1" 'Bonded: yes'; }
+  '';
+
   # Pairs gamepads without a keyboard (dom0: `nox exec <vm> pad-pair`). A
-  # controller that paired with a console in between has lost its bond with
-  # this machine: forget the controllers that are not connected, then pair
-  # everything in pairing mode for 60 s (Just Works, no PIN; Steam's own
-  # agent stays the only one). Non-interactive bluetoothctl registers no
-  # agent, and without one bluez keeps the adapter not bondable: the pads
-  # end up paired but not bonded and bluez rejects their HID link
-  # (ClassicBondedOnly, kept at its default against CVE-2023-45866). So
-  # pad-pair makes the adapter pairable while it runs and restores the
-  # previous state on exit (Steam's agent may want it on)
+  # bonded controller is kept and connected if it is on. Only if that fails
+  # although it is in sight (pairing mode, e.g. after pairing with a console)
+  # its bond is forgotten. Then everything in pairing mode is paired for 60 s
+  # (Just Works, no PIN; Steam's own agent stays the only one).
+  # Non-interactive bluetoothctl registers no agent, and without one bluez
+  # keeps the adapter not bondable: the pads end up paired but not bonded and
+  # bluez rejects their HID link (ClassicBondedOnly, kept at its default
+  # against CVE-2023-45866). So pad-pair makes the adapter pairable while it
+  # runs and restores the previous state on exit (Steam's agent may want it on)
   padPair = pkgs.writeShellApplication {
     name = "pad-pair";
     runtimeInputs = with pkgs; [
@@ -36,18 +44,23 @@ let
       gawk
       gnugrep
     ];
-    text = ''
-      # DualShock 4, DualSense (and Xbox) controllers announce themselves so
-      pads() { bluetoothctl devices | awk 'index($0, "Wireless Controller") { print $2 }'; }
-      bonded() { bluetoothctl info "$1" | grep 'Bonded: yes' >/dev/null; }
+    text = padFunctions + ''
 
       bluetoothctl power on >/dev/null
-      # Paired but not bonded (older pad-pair) can still show Connected: yes
+      known=0
       for mac in $(pads); do
-        if ! bluetoothctl info "$mac" | grep 'Connected: yes' >/dev/null || ! bonded "$mac"; then
+        if ! is "$mac" 'Bonded: yes'; then
+          # Paired only: bluez rejects its input
           bluetoothctl remove "$mac" >/dev/null
+        elif ! connected "$mac" && bluetoothctl connect "$mac" >/dev/null; then
+          known=$((known + 1))
+          echo "pad-pair: $mac connected (already paired)"
         fi
       done
+      if [ "$known" -gt 0 ]; then
+        echo "pad-pair: done, run it again to pair another controller"
+        exit 0
+      fi
 
       echo "pad-pair: hold PS + Share/Create until the light flashes (60 s, Ctrl+C ends)"
       pairable=off
@@ -59,12 +72,19 @@ let
       paired=0
       while kill -0 "$scan" 2>/dev/null; do
         for mac in $(pads); do
-          bluetoothctl info "$mac" | grep 'Paired: yes' >/dev/null && continue
+          if is "$mac" 'Paired: yes'; then
+            # In sight (RSSI) but no link: the controller dropped its bond
+            if ! connected "$mac" && is "$mac" 'RSSI:' &&
+              ! bluetoothctl connect "$mac" >/dev/null; then
+              bluetoothctl remove "$mac" >/dev/null
+            fi
+            continue
+          fi
           echo "pad-pair: pairing $mac"
           if bluetoothctl --agent NoInputNoOutput pair "$mac" >/dev/null &&
             bluetoothctl trust "$mac" >/dev/null &&
             bluetoothctl connect "$mac" >/dev/null; then
-            if bonded "$mac"; then
+            if is "$mac" 'Bonded: yes'; then
               paired=$((paired + 1))
               echo "pad-pair: $mac connected"
             else
@@ -75,6 +95,36 @@ let
         sleep 1
       done
       echo "pad-pair: $paired controller(s) paired"
+    '';
+  };
+
+  # Some controllers don't call the host they are paired with when switched
+  # on, they wait for it: call the bonded ones while none is connected (a
+  # call takes up to 5 s of radio time, a connected pad would feel it)
+  padConnect = pkgs.writeShellApplication {
+    name = "pad-connect";
+    runtimeInputs = with pkgs; [
+      bluez
+      gawk
+      gnugrep
+      procps
+    ];
+    text = padFunctions + ''
+
+      while sleep 10; do
+        if pgrep -x pad-pair >/dev/null; then continue; fi
+        waiting=()
+        for mac in $(pads); do
+          if connected "$mac"; then continue 2; fi
+          if is "$mac" 'Bonded: yes'; then waiting+=("$mac"); fi
+        done
+        for mac in "''${waiting[@]}"; do
+          if bluetoothctl connect "$mac" >/dev/null; then
+            echo "$mac connected"
+            break
+          fi
+        done
+      done
     '';
   };
 
@@ -382,10 +432,6 @@ in
       '';
     };
 
-    # Keyboards come over USB/IP: Ctrl+Alt+Del meant for dom0 must not
-    # reboot the VM (as in common-config)
-    systemd.ctrlAltDelUnit = "/dev/null";
-
     # Flake builds, no channels (as in common-config): Lix warned about the
     # missing channels path in NIX_PATH on every evaluation
     nix.channel.enable = false;
@@ -431,10 +477,7 @@ in
       };
       bluetooth = {
         enable = lib.mkDefault true;
-        settings.General = {
-          AutoEnable = true;
-          FastConnectable = true;
-        };
+        settings.General.FastConnectable = true;
       };
     };
 
@@ -501,11 +544,28 @@ in
       '';
     };
 
-    systemd.tmpfiles.rules = [
-      "d /home/user/.config 0755 user users - -"
-      "d /home/user/.config/MangoHud 0755 user users - -"
-      "L+ /home/user/.config/MangoHud/MangoHud.conf - - - - /etc/MangoHud/MangoHud.conf"
-    ];
+    systemd = {
+      # Keyboards come over USB/IP: Ctrl+Alt+Del meant for dom0 must not
+      # reboot the VM (as in common-config)
+      ctrlAltDelUnit = "/dev/null";
+
+      services.pad-connect = {
+        description = "Connects paired gamepads that wait for the host";
+        wantedBy = [ "bluetooth.service" ];
+        bindsTo = [ "bluetooth.service" ];
+        after = [ "bluetooth.service" ];
+        serviceConfig = {
+          ExecStart = lib.getExe padConnect;
+          DynamicUser = true;
+        };
+      };
+
+      tmpfiles.rules = [
+        "d /home/user/.config 0755 user users - -"
+        "d /home/user/.config/MangoHud 0755 user users - -"
+        "L+ /home/user/.config/MangoHud/MangoHud.conf - - - - /etc/MangoHud/MangoHud.conf"
+      ];
+    };
 
     networking.networkmanager = {
       enable = true;

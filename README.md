@@ -389,7 +389,10 @@ second GPU (`gpu = true`, the GPU from `hardware.nix`, which
 needs it), its own base without common-config, the autologin on tty1
 runs the session (`nox.gaming.session`, `gamescopeArgs`, `steamArgs`;
 output in `~/session.log`). Sound over pipewire, Bluetooth for gamepads
-(`nox exec <vm> pad-pair` pairs them without a keyboard), keyboard and
+(`nox exec <vm> pad-pair` pairs them without a keyboard; a paired one is
+kept and only connected). Pairings survive a restart of the VM: a
+controller connects when switched on, or the VM calls it (`pad-connect`,
+every 10 s while none is connected). Keyboard and
 mouse over USB/IP from sys-usb (`nox usb attach <device> <vm>`). A
 poweroff from inside Steam keeps the VM off. Steam is unfree, the role
 allows it by name: the VM needs an own store image (`storeGroup = null`)
