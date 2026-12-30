@@ -1,0 +1,12 @@
+[package]
+name = "nox-bus-bridge"
+version = "0.1.0"
+description = "Notifications and tray between a VM's session bus and dom0's filtered bus"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+futures-lite = "2"
+async-io = "2"

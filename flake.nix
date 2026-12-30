@@ -63,6 +63,7 @@
         nox-vchan-libs = final.callPackage ./nix/vchan-libs.nix { };
         nox-relay = final.callPackage ./nix/nox-relay.nix { vchan-libs = final.nox-vchan-libs; };
         nox-rpc = final.callPackage ./nix/nox-rpc.nix { };
+        nox-bus-bridge = final.callPackage ./nix/nox-bus-bridge.nix { };
         nox-cli = final.callPackage ./nix/nox-cli.nix { };
         nox-screencast = final.callPackage ./nix/nox-screencast.nix { };
         nox-wl-sandbox = final.callPackage ./nix/nox-wl-sandbox.nix { };
@@ -110,6 +111,7 @@
             nox-vchan-libs
             nox-relay
             nox-rpc
+            nox-bus-bridge
             nox-cli
             nox-screencast
             nox-wl-sandbox

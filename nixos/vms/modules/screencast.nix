@@ -72,7 +72,7 @@ in
         serviceConfig = {
           Type = "dbus";
           BusName = busName;
-          ExecStart = "${package}/bin/nox-screencast-portal --socket ${socket} --receiver ${receiver}";
+          ExecStart = "${package}/bin/nox-screencast-portal ${socket} ${receiver}";
         };
       };
 

@@ -44,14 +44,6 @@ let
     }:/run/current-system/sw/bin
     export GST_PLUGIN_SYSTEM_PATH_1_0=${gstPlugins}
     vm="$1"
-    XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    export XDG_RUNTIME_DIR
-    if [ -z "''${WAYLAND_DISPLAY:-}" ]; then
-      for s in "$XDG_RUNTIME_DIR"/wayland-*; do
-        case "$s" in *.lock) continue ;; esac
-        [ -S "$s" ] && export WAYLAND_DISPLAY="''${s##*/}" && break
-      done
-    fi
 
     IFS= read -r -t 10 request || exit 0
     # `screencast <app id> [<types>]`, types: 1 screens, 2 windows, 3 both
@@ -121,8 +113,10 @@ let
         ;;
     esac
 
-    # The cast lives while this script holds its stdin (no exec below)
-    coproc CAST { exec nox-wm cast "$kind" "$id"; }
+    # The cast lives while this script holds its stdin (no exec below). It
+    # ignores the SIGTERM systemd sends to the whole unit: killed, it would
+    # leave its node in niri, at EOF it ends the cast
+    coproc CAST { trap "" TERM; exec nox-wm cast "$kind" "$id"; }
     if ! read -r -t 10 node <&"''${CAST[0]}" || ! [[ "$node" =~ ^[0-9]+$ ]]; then
       echo "error cast failed"
       exit 0

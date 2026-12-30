@@ -2,7 +2,6 @@
   lib,
   rustPlatform,
   pkg-config,
-  llvmPackages_21,
   pipewire,
   gst_all_1,
 }:
@@ -12,8 +11,7 @@ import ./crate.nix { inherit lib rustPlatform; } {
   # nox-screencast-receive: PipeWire stream (bindgen) + GStreamer decoding
   nativeBuildInputs = [
     pkg-config
-    # bindgen 0.69 (pipewire 0.8) emits empty structs with libclang >= 22
-    (rustPlatform.bindgenHook.override { inherit (llvmPackages_21) clang; })
+    rustPlatform.bindgenHook
   ];
   buildInputs = [
     pipewire
@@ -22,7 +20,7 @@ import ./crate.nix { inherit lib rustPlatform; } {
   ];
 
   meta = {
-    description = "Screen sharing from dom0 into VMs: cast helper (dom0), portal backend, receiver and session-bus bridge (VMs)";
+    description = "Screen sharing from dom0 into VMs: cast helper (dom0), portal backend and receiver (VMs)";
     mainProgram = "nox-screencast-portal";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;

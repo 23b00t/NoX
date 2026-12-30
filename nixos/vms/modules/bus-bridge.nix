@@ -19,7 +19,7 @@ let
   vm = vmRegistry.byName.${vmName} or { };
   # dom0's filtered bus (registry `dbus`), else there is nothing to bridge
   dbus = vm != { } && (vm.enableHostDbusForward or true);
-  package = inputs.nox.packages.${pkgs.stdenv.hostPlatform.system}.nox-screencast;
+  package = inputs.nox.packages.${pkgs.stdenv.hostPlatform.system}.nox-bus-bridge;
 in
 {
   options.services.nox-bus-bridge.enable = lib.mkOption {
@@ -41,7 +41,7 @@ in
       after = [ "dbus.socket" ];
       requires = [ "dbus.socket" ];
       serviceConfig = {
-        ExecStart = "${package}/bin/nox-bus-bridge --local unix:path=%t/bus --remote unix:path=/tmp/ssh_dbus.sock";
+        ExecStart = "${package}/bin/nox-bus-bridge unix:path=%t/bus unix:path=/tmp/ssh_dbus.sock";
         # dom0's side comes and goes with the relay
         Restart = "always";
         RestartSec = 2;

@@ -4,11 +4,8 @@
 //!
 //! `nox-mutter-cast window <id>` | `nox-mutter-cast output <connector>`
 //! prints the PipeWire node id of the stream on stdout once it runs and keeps
-//! the session until stdin reaches EOF (or SIGTERM/SIGINT, or the compositor
-//! closes the session); then it stops the session and exits.
-//!
-//! The session belongs to this process's bus connection: when the process
-//! dies, the compositor ends the cast.
+//! the session until stdin reaches EOF or the compositor closes the session;
+//! then it stops the session and exits.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -82,8 +79,8 @@ fn run(source: Source) -> zbus::Result<()> {
             let _ = tx.send(Stop::Closed);
         }
     });
-    // SIGTERM/SIGINT: default action ends the process, the compositor sees
-    // the connection go and stops the cast itself
+    // Only Stop ends a cast cleanly: killed by a signal, its node stays in
+    // niri (callers let it ignore SIGTERM and close stdin)
     match rx.recv() {
         Ok(Stop::Closed) => {
             eprintln!("nox-mutter-cast: the compositor closed the session");
