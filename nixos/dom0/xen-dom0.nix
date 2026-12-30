@@ -472,11 +472,6 @@ in
         "ucode=scan"
       ];
     };
-    # oxenstored from the Xen tree instead of nixpkgs' ocamlPackages.oxenstored
-    # 25.3.0: that one hangs on XS_GET_QUOTA with length 0 (`xl list -l`, guest
-    # reboot with on_reboot=restart) and lacks XSA-483. Back to the nixpkgs
-    # default once it carries 26.1.0 or newer.
-    store.package = config.virtualisation.xen.package;
     dom0Resources = {
       # 4096 is too small to evaluate this flake on dom0 (swap thrashing)
       memory = 8192;
